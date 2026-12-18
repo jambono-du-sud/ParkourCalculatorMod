@@ -1,5 +1,5 @@
-# Builds the loader jars and runs the core test suite on every push to main/dev
-# and every pull request. The core suite is split into named shards by topic
+# Builds the loader jars and runs the core test suite on every push and every
+# pull request. The core suite is split into named shards by topic
 # (core/build.gradle testGroups), a big topic into balanced numbered parts, that
 # run as parallel jobs (testShardPlan prints them), so the wall-clock time is the
 # longest shard, not the whole suite, and a red job's name says what broke. The
@@ -13,9 +13,6 @@ on:
   workflow_dispatch:
   pull_request:
   push:
-    branches:
-      - main
-      - dev
 
 jobs:
   loaders:

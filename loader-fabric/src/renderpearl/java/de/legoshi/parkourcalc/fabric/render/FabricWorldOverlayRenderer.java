@@ -124,9 +124,10 @@ public final class FabricWorldOverlayRenderer {
         Vec3 cameraPos = camera.pos;
         boolean pitchMode = yawGizmo.isPitchMode();
         Float liveYaw = yawGizmo.getCurrentYawDegrees();
+        Float livePitch = yawGizmo.getCurrentPitchDegrees();
         double yawDeg = pitchMode ? yawGizmo.getPlaneYawDegrees()
                 : (liveYaw != null ? liveYaw : boxController.getYaw(gizmoIdx));
-        double pitchDeg = yawGizmo.getGizmoPitchDegrees();
+        double pitchDeg = livePitch != null ? livePitch : yawGizmo.getGizmoPitchDegrees();
         double radius = BoxStyle.yawGizmoRadius(cameraPos.x - center.x, cameraPos.y - center.y, cameraPos.z - center.z);
         int circleArgb = BoxStyle.yawGizmoCircleArgb(settings);
         int directionArgb = BoxStyle.yawGizmoDirectionArgb(settings);
@@ -136,10 +137,13 @@ public final class FabricWorldOverlayRenderer {
         poseStack.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
         context.submitNodeCollector().submitCustomGeometry(poseStack, FabricRenderLayers.THIN_LINES, (pose, buffer) -> {
             FabricBoxRenderer linesRenderer = new FabricBoxRenderer(pose.pose(), buffer, BoxRenderer.Mode.LINES);
+            boxController.renderActionRangeLineAt(linesRenderer, PathRenderPlan.reachProbe(), gizmoIdx,
+                    yawDeg, pitchDeg, BoxStyle.hitDistanceMissArgb(settings));
             if (pitchMode) {
                 boxController.renderPitchGizmo(linesRenderer, center, yawDeg, pitchDeg, radius, circleArgb, directionArgb);
             } else {
                 boxController.renderYawGizmo(linesRenderer, center, yawDeg, radius, circleArgb, directionArgb);
+                boxController.renderPitchGizmo(linesRenderer, center, yawDeg, pitchDeg, radius, circleArgb, directionArgb);
             }
         });
         poseStack.popPose();

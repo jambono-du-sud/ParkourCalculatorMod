@@ -8,11 +8,10 @@ import java.util.function.Consumer;
  * Right-click drag-to-rotate state machine for tick boxes. Mirrors
  * BoxDragController: each loader feeds per-frame (rayOrigin, rayDirection,
  * mousePressedRight, ctrlDown, cursorScreenX, cursorScreenY, uiFocused) and the
- * chosen yaw flows back through onStartYawChange (box 0) or onTickYawChange
- * (box i, writes to rows[i] so the delta lands on box i+1). Holding ctrl at
- * press time switches the drag to pitch mode: the cursor projects onto the
- * vertical plane along the box's facing and the pitch flows through
- * onStartPitchChange / onTickPitchChange instead. Loaders also call
+ * chosen yaw and pitch flow back through onStart*Change (box 0) or onTick*Change
+ * (box i, writes to rows[i] so the angles land on box i+1). Holding ctrl at
+ * press time switches the drag to pitch-only mode: the cursor projects onto the
+ * vertical plane along the box's facing. Loaders also call
  * isCursorOverAnyBox() / isEngaged() from their right-click suppression hook so
  * block-place / item-use is swallowed while the gizmo is active.
  */
@@ -71,6 +70,10 @@ public final class YawGizmoController {
         return state == null ? null : state.lastEmittedYaw;
     }
 
+    public Float getCurrentPitchDegrees() {
+        return state == null ? null : state.lastEmittedPitch;
+    }
+
     public boolean isPitchMode() {
         return state != null && state.pitchMode;
     }
@@ -110,29 +113,19 @@ public final class YawGizmoController {
         if (state.pitchMode) {
             updatePitch(origin, direction);
         } else {
-            updateYaw(origin, direction);
+            updateYawAndPitch(direction);
         }
     }
 
-    private void updateYaw(Vec3dCore origin, Vec3dCore direction) {
-        Vec3dCore cursorOnPlane = projectCursorToPlane(origin, direction, state.centerY);
-        if (cursorOnPlane == null) return;
-
-        double dx = cursorOnPlane.x - state.centerX;
-        double dz = cursorOnPlane.z - state.centerZ;
-        if (dx * dx + dz * dz < 1.0e-10) return;
-
-        float yawDeg = (float) Math.toDegrees(Math.atan2(-dx, dz));
+    private void updateYawAndPitch(Vec3dCore direction) {
+        double horizontal = Math.hypot(direction.x, direction.z);
+        if (horizontal < 1.0e-6) return;
+        float yawDeg = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
         yawDeg = ((yawDeg % 360.0f) + 540.0f) % 360.0f - 180.0f;
+        emitYaw(yawDeg);
 
-        if (state.lastEmittedYaw != null && Float.compare(state.lastEmittedYaw, yawDeg) == 0) return;
-        state.lastEmittedYaw = yawDeg;
-
-        if (state.boxIndex == 0) {
-            onStartYawChange.accept(yawDeg);
-        } else {
-            onTickYawChange.accept(state.boxIndex, yawDeg);
-        }
+        float pitchDeg = (float) Math.toDegrees(Math.atan2(-direction.y, horizontal));
+        emitPitch(Math.max(-90.0f, Math.min(90.0f, pitchDeg)));
     }
 
     private void updatePitch(Vec3dCore origin, Vec3dCore direction) {
@@ -157,6 +150,21 @@ public final class YawGizmoController {
         if (pitchDeg > 90.0f) pitchDeg = 90.0f;
         if (pitchDeg < -90.0f) pitchDeg = -90.0f;
 
+        emitPitch(pitchDeg);
+    }
+
+    private void emitYaw(float yawDeg) {
+        if (state.lastEmittedYaw != null && Float.compare(state.lastEmittedYaw, yawDeg) == 0) return;
+        state.lastEmittedYaw = yawDeg;
+
+        if (state.boxIndex == 0) {
+            onStartYawChange.accept(yawDeg);
+        } else {
+            onTickYawChange.accept(state.boxIndex, yawDeg);
+        }
+    }
+
+    private void emitPitch(float pitchDeg) {
         if (state.lastEmittedPitch != null && Float.compare(state.lastEmittedPitch, pitchDeg) == 0) return;
         state.lastEmittedPitch = pitchDeg;
 
@@ -165,13 +173,6 @@ public final class YawGizmoController {
         } else {
             onTickPitchChange.accept(state.boxIndex, pitchDeg);
         }
-    }
-
-    private static Vec3dCore projectCursorToPlane(Vec3dCore origin, Vec3dCore direction, double planeY) {
-        if (Math.abs(direction.y) < 1.0e-6) return null;
-        double t = (planeY - origin.y) / direction.y;
-        if (t < 0) return null;
-        return new Vec3dCore(origin.x + direction.x * t, planeY, origin.z + direction.z * t);
     }
 
     private static final class State {

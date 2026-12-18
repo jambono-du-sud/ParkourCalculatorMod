@@ -106,8 +106,10 @@ public final class ForgeWorldOverlayRenderer {
             Vec3dCore center = boxController.getCenter(gizmoIdx);
             boolean pitchMode = yawGizmo.isPitchMode();
             Float liveYaw = yawGizmo.getCurrentYawDegrees();
+            Float livePitch = yawGizmo.getCurrentPitchDegrees();
             double yawDeg = pitchMode ? yawGizmo.getPlaneYawDegrees()
                     : (liveYaw != null ? liveYaw : boxController.getYaw(gizmoIdx));
+            double pitchDeg = livePitch != null ? livePitch : yawGizmo.getGizmoPitchDegrees();
             if (center != null) {
                 Tessellator tess = Tessellator.getInstance();
                 //? if >=1.12 {
@@ -118,12 +120,17 @@ public final class ForgeWorldOverlayRenderer {
                 buf.begin(GL11.GL_LINES, DefaultVertexFormats.POSITION_COLOR);
                 ForgeBoxRenderer linesRenderer = new ForgeBoxRenderer(buf, camX, camY, camZ, BoxRenderer.Mode.LINES);
                 double radius = BoxStyle.yawGizmoRadius(camX - center.x, camY - center.y, camZ - center.z);
+                boxController.renderActionRangeLineAt(linesRenderer, PathRenderPlan.reachProbe(), gizmoIdx,
+                        yawDeg, pitchDeg, BoxStyle.hitDistanceMissArgb(settings));
                 if (pitchMode) {
-                    boxController.renderPitchGizmo(linesRenderer, center, yawDeg, yawGizmo.getGizmoPitchDegrees(), radius,
+                    boxController.renderPitchGizmo(linesRenderer, center, yawDeg, pitchDeg, radius,
                             BoxStyle.yawGizmoCircleArgb(settings),
                             BoxStyle.yawGizmoDirectionArgb(settings));
                 } else {
                     boxController.renderYawGizmo(linesRenderer, center, yawDeg, radius,
+                            BoxStyle.yawGizmoCircleArgb(settings),
+                            BoxStyle.yawGizmoDirectionArgb(settings));
+                    boxController.renderPitchGizmo(linesRenderer, center, yawDeg, pitchDeg, radius,
                             BoxStyle.yawGizmoCircleArgb(settings),
                             BoxStyle.yawGizmoDirectionArgb(settings));
                 }

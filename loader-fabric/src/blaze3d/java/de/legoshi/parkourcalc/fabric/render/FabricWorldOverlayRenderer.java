@@ -100,16 +100,20 @@ public final class FabricWorldOverlayRenderer {
         }
         boolean pitchMode = yawGizmo.isPitchMode();
         Float liveYaw = yawGizmo.getCurrentYawDegrees();
+        Float livePitch = yawGizmo.getCurrentPitchDegrees();
         double yawDeg = pitchMode ? yawGizmo.getPlaneYawDegrees()
                 : (liveYaw != null ? liveYaw : boxController.getYaw(gizmoIdx));
-        double pitchDeg = yawGizmo.getGizmoPitchDegrees();
+        double pitchDeg = livePitch != null ? livePitch : yawGizmo.getGizmoPitchDegrees();
         double radius = BoxStyle.yawGizmoRadius(camPos.x - center.x, camPos.y - center.y, camPos.z - center.z);
         int circleArgb = BoxStyle.yawGizmoCircleArgb(settings);
         int directionArgb = BoxStyle.yawGizmoDirectionArgb(settings);
+        boxController.renderActionRangeLineAt(lines, PathRenderPlan.reachProbe(), gizmoIdx,
+                yawDeg, pitchDeg, BoxStyle.hitDistanceMissArgb(settings));
         if (pitchMode) {
             boxController.renderPitchGizmo(lines, center, yawDeg, pitchDeg, radius, circleArgb, directionArgb);
         } else {
             boxController.renderYawGizmo(lines, center, yawDeg, radius, circleArgb, directionArgb);
+            boxController.renderPitchGizmo(lines, center, yawDeg, pitchDeg, radius, circleArgb, directionArgb);
         }
     }
 

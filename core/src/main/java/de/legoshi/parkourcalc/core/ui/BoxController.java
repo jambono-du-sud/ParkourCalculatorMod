@@ -558,6 +558,19 @@ public final class BoxController {
                 hit >= 0 ? hitArgb : missArgb);
     }
 
+    public void renderActionRangeLineAt(BoxRenderer renderer, ReachProbe probe, int i,
+                                        double yawDegrees, double pitchDegrees, int argb) {
+        if (i < 0 || i >= states.size()) return;
+        Vec3dCore p = positions.get(i);
+        double eyeY = p.y + probe.eyeHeight(states.get(i).sneaking);
+        double[] look = probe.lookDirection((float) yawDegrees, (float) pitchDegrees);
+        double reach = probe.blockReach();
+        if (look == null || look.length < 3 || !(reach >= 0.0) || Double.isInfinite(reach)) return;
+        renderer.drawLine(p.x, eyeY, p.z,
+                p.x + look[0] * reach, eyeY + look[1] * reach, p.z + look[2] * reach,
+                argb);
+    }
+
     private static void emitArrow(BoxRenderer renderer, double cx, double cy, double cz,
                                   double dx, double dy, double dz,
                                   double rx, double ry, double rz,
