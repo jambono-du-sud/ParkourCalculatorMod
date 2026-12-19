@@ -71,7 +71,7 @@ public final class PathfinderWindow implements RenderInterface {
     }
 
     private void renderBody() {
-        ImGui.textWrapped("Full-physics beam search for an early landing within the chosen tick range. The first landing found is applied to those TAS rows.");
+        ImGui.textWrapped("Full-physics beam search for an early landing within the chosen tick range. It keeps a diverse set of candidate routes, but is heuristic and can miss valid jumps.");
         ImGui.textWrapped("Click and teleport keyframes are not simulated; remove them from the interval before solving.");
         ImGui.separator();
         ImGui.text("Start surface: " + host.startBlockLabel());

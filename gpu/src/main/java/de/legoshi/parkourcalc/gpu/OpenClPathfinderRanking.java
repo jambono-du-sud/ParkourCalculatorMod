@@ -24,11 +24,13 @@ public final class OpenClPathfinderRanking {
                             "__kernel void rank(int count, __global const float *f, __global float *s) {"
                                     + " int i = get_global_id(0);"
                                     + " if (i >= count) return;"
-                                    + " int o = i * 5;"
+                                    + " int o = i * 6;"
                                     + " float dx=f[o], dy=f[o+1], dz=f[o+2];"
                                     + " float h=sqrt(dx*dx+dz*dz);"
                                     + " float toward=h > 0.000001f ? (f[o+3]*dx+f[o+4]*dz)/h : 0.0f;"
-                                    + " s[i]=dx*dx+2.0f*dy*dy+dz*dz-0.35f*toward;"
+                                    + " float px=dx-f[o+3]*f[o+5], pz=dz-f[o+4]*f[o+5];"
+                                    + " s[i]=0.35f*(dx*dx+2.0f*dy*dy+dz*dz)"
+                                    + "+0.65f*(px*px+2.0f*dy*dy+pz*pz)-0.6f*toward;"
                                     + " }");
                 }
                 return new OpenClScorer(context, program);
@@ -55,7 +57,7 @@ public final class OpenClPathfinderRanking {
         @Override
         public void score(float[] features, float[] scores) {
             if (closed) throw new IllegalStateException("Pathfinder OpenCL scorer is closed");
-            if (features.length % 5 != 0 || scores.length != features.length / 5) {
+            if (features.length % 6 != 0 || scores.length != features.length / 6) {
                 throw new IllegalArgumentException("Invalid Pathfinder scoring buffer sizes");
             }
             if (scores.length == 0) return;

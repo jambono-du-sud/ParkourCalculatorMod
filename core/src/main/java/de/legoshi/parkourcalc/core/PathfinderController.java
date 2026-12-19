@@ -20,10 +20,14 @@ import java.util.function.IntConsumer;
 
 public final class PathfinderController {
 
-    private static final int BEAM_WIDTH = 24;
+    private static final int BEAM_WIDTH = 64;
     private static final int EXPANSIONS_PER_FRAME = 96;
     private static final double SOURCE_Y_TOLERANCE = 0.12;
     private static final double LANDING_Y_TOLERANCE = 0.075;
+    private static final float[] YAW_OFFSETS = {
+            -90.0f, -60.0f, -45.0f, -30.0f, -20.0f, -10.0f,
+            0.0f, 10.0f, 20.0f, 30.0f, 45.0f, 60.0f, 90.0f, 180.0f
+    };
 
     private final Simulator simulator;
     private final SimulationRunner runner;
@@ -233,7 +237,7 @@ public final class PathfinderController {
                 return;
             }
             if (depth >= bestRowCount) {
-                finishFailure("No landing on the target block within the selected tick range.");
+                finishFailure("No landing found before the deadline. The bounded search can miss valid routes.");
                 return;
             }
             stage = "Tick " + (startRow + depth + 1) + " / " + (deadlineRow + 1)
@@ -323,26 +327,65 @@ public final class PathfinderController {
     private List<Action> actionsFor(Node node) {
         double dx = targetBlock[0] + 0.5 - node.position.x;
         double dz = targetBlock[2] + 0.5 - node.position.z;
-        double dy = targetSurface.max.y + 0.5 - (node.position.y + mc.getEyeHeight(node.sneaking));
         float aimYaw = wrapYaw((float) StrictMath.toDegrees(StrictMath.atan2(-dx, dz)));
-        float aimPitch = clampPitch((float) -StrictMath.toDegrees(StrictMath.atan2(dy, StrictMath.sqrt(dx * dx + dz * dz))));
-        float[] yaws = {node.yaw, aimYaw, wrapYaw(aimYaw - 35.0f), wrapYaw(aimYaw + 35.0f)};
-        int[][] movement = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1},
-                {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
-        List<Action> result = new ArrayList<>(264);
+        float velocityYaw = node.velocity.x * node.velocity.x + node.velocity.z * node.velocity.z < 1.0e-5
+                ? node.yaw
+                : wrapYaw((float) StrictMath.toDegrees(StrictMath.atan2(-node.velocity.x, node.velocity.z)));
+        List<Float> yaws = new ArrayList<>(YAW_OFFSETS.length + 2);
+        addYaw(yaws, node.yaw);
+        addYaw(yaws, velocityYaw);
+        for (float offset : YAW_OFFSETS) addYaw(yaws, wrapYaw(aimYaw + offset));
+
+        int[][] movement = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        List<Action> result = new ArrayList<>(yaws.size() * movement.length * 3);
+        double targetDistance = StrictMath.sqrt(dx * dx + dz * dz);
+        boolean allowSneak = node.onGround && targetDistance < 2.0;
         for (int[] move : movement) {
-            for (int sprint = 0; sprint <= (move[0] == 0 && move[1] == 0 ? 0 : 1); sprint++) {
-                for (int sneak = 0; sneak <= (move[0] == 0 && move[1] == 0 ? 0 : 1); sneak++) {
-                    for (int jump = 0; jump <= (node.onGround ? 1 : 0); jump++) {
-                        for (float yaw : yaws) {
+            boolean movingForward = move[0] > 0;
+            boolean moving = move[0] != 0 || move[1] != 0;
+            int sprintOptions = movingForward ? 2 : 1;
+            int jumpOptions = node.onGround ? 2 : 1;
+            int sneakOptions = allowSneak && moving ? 2 : 1;
+            List<Float> actionYaws = movingForward ? yaws : limitedYaws(node.yaw, velocityYaw, aimYaw);
+            for (float yaw : actionYaws) {
+                for (int sprint = 0; sprint < sprintOptions; sprint++) {
+                    for (int sneak = 0; sneak < sneakOptions; sneak++) {
+                        if (sprint != 0 && sneak != 0) continue;
+                        for (int jump = 0; jump < jumpOptions; jump++) {
                             result.add(new Action(move[0], move[1], sprint != 0, sneak != 0, jump != 0,
-                                    yaw, aimPitch));
+                                    yaw, aimPitch(node.position, sneak != 0)));
                         }
                     }
                 }
             }
         }
         return result;
+    }
+
+    private static List<Float> limitedYaws(float currentYaw, float velocityYaw, float aimYaw) {
+        List<Float> yaws = new ArrayList<>(5);
+        addYaw(yaws, currentYaw);
+        addYaw(yaws, velocityYaw);
+        addYaw(yaws, aimYaw);
+        addYaw(yaws, wrapYaw(aimYaw - 30.0f));
+        addYaw(yaws, wrapYaw(aimYaw + 30.0f));
+        return yaws;
+    }
+
+    private float aimPitch(Vec3dCore position, boolean sneaking) {
+        double dx = targetBlock[0] + 0.5 - position.x;
+        double dz = targetBlock[2] + 0.5 - position.z;
+        double dy = targetSurface.max.y + 0.5 - (position.y + mc.getEyeHeight(sneaking));
+        return clampPitch((float) -StrictMath.toDegrees(
+                StrictMath.atan2(dy, StrictMath.sqrt(dx * dx + dz * dz))));
+    }
+
+    private static void addYaw(List<Float> yaws, float yaw) {
+        float wrapped = wrapYaw(yaw);
+        for (float existing : yaws) {
+            if (Math.abs(wrapYaw(existing - wrapped)) < 0.01f) return;
+        }
+        yaws.add(wrapped);
     }
 
     private static float wrapYaw(float yaw) {
@@ -361,7 +404,12 @@ public final class PathfinderController {
         double dz = targetBlock[2] + 0.5 - node.position.z;
         double horizontal = StrictMath.sqrt(dx * dx + dz * dz);
         double toward = horizontal < 1.0e-6 ? 0.0 : (node.velocity.x * dx + node.velocity.z * dz) / horizontal;
-        return (float) (dx * dx + 2.0 * dy * dy + dz * dz - 0.35 * toward);
+        double lookahead = Math.min(3.0, Math.max(0, bestRowCount - depth - 1));
+        double projectedX = dx - node.velocity.x * lookahead;
+        double projectedZ = dz - node.velocity.z * lookahead;
+        return (float) (0.35 * (dx * dx + 2.0 * dy * dy + dz * dz)
+                + 0.65 * (projectedX * projectedX + 2.0 * dy * dy + projectedZ * projectedZ)
+                - 0.6 * toward);
     }
 
     private void finishLayer() {
@@ -373,7 +421,7 @@ public final class PathfinderController {
         deduplicateAndRank();
         depth++;
         if (depth >= bestRowCount) {
-            finishFailure("No landing on the target block within the selected tick range.");
+            finishFailure("No landing found before the deadline. The bounded search can miss valid routes.");
         }
     }
 
@@ -384,11 +432,24 @@ public final class PathfinderController {
             Node previous = unique.get(key);
             if (previous == null || node.score < previous.score) unique.put(key, node);
         }
+        List<Node> ranked = new ArrayList<>(unique.values());
+        ranked.sort(Comparator.comparingDouble(node -> node.score));
         nextLayer.clear();
-        nextLayer.addAll(unique.values());
-        nextLayer.sort(Comparator.comparingDouble(node -> node.score));
-        if (nextLayer.size() > BEAM_WIDTH) {
-            nextLayer.subList(BEAM_WIDTH, nextLayer.size()).clear();
+        Map<String, Integer> bucketCounts = new HashMap<>();
+        List<Node> deferred = new ArrayList<>();
+        for (Node node : ranked) {
+            String bucket = diversityBucket(node);
+            int count = bucketCounts.containsKey(bucket) ? bucketCounts.get(bucket) : 0;
+            if (count < 2 && nextLayer.size() < BEAM_WIDTH) {
+                nextLayer.add(node);
+                bucketCounts.put(bucket, count + 1);
+            } else {
+                deferred.add(node);
+            }
+        }
+        for (Node node : deferred) {
+            if (nextLayer.size() >= BEAM_WIDTH) break;
+            nextLayer.add(node);
         }
         beam = new ArrayList<>(nextLayer);
         nextLayer.clear();
@@ -401,15 +462,17 @@ public final class PathfinderController {
         bestLanding = null;
         if (scorer != null && !candidates.isEmpty()) {
             try {
-                float[] features = new float[candidates.size() * 5];
+                float[] features = new float[candidates.size() * 6];
                 float[] scores = new float[candidates.size()];
+                float lookahead = (float) Math.min(3.0, Math.max(0, bestRowCount - depth - 1));
                 for (int i = 0; i < candidates.size(); i++) {
                     Node node = candidates.get(i);
-                    features[i * 5] = (float) (targetBlock[0] + 0.5 - node.position.x);
-                    features[i * 5 + 1] = (float) (targetSurface.max.y + 0.5 - node.position.y);
-                    features[i * 5 + 2] = (float) (targetBlock[2] + 0.5 - node.position.z);
-                    features[i * 5 + 3] = (float) node.velocity.x;
-                    features[i * 5 + 4] = (float) node.velocity.z;
+                    features[i * 6] = (float) (targetBlock[0] + 0.5 - node.position.x);
+                    features[i * 6 + 1] = (float) (targetSurface.max.y + 0.5 - node.position.y);
+                    features[i * 6 + 2] = (float) (targetBlock[2] + 0.5 - node.position.z);
+                    features[i * 6 + 3] = (float) node.velocity.x;
+                    features[i * 6 + 4] = (float) node.velocity.z;
+                    features[i * 6 + 5] = lookahead;
                 }
                 scorer.score(features, scores);
                 for (int i = 0; i < candidates.size(); i++) candidates.get(i).score = scores[i];
@@ -426,10 +489,22 @@ public final class PathfinderController {
     }
 
     private static String stateKey(Node node) {
-        return Math.round(node.position.x * 10) + ":" + Math.round(node.position.y * 10) + ":"
-                + Math.round(node.position.z * 10) + ":" + Math.round(node.velocity.x * 20) + ":"
-                + Math.round(node.velocity.y * 20) + ":" + Math.round(node.velocity.z * 20) + ":"
-                + Math.round(node.yaw / 15.0f) + ":" + node.onGround + ":" + node.sprinting + ":"
+        return Math.round(node.position.x * 20) + ":" + Math.round(node.position.y * 20) + ":"
+                + Math.round(node.position.z * 20) + ":" + Math.round(node.velocity.x * 40) + ":"
+                + Math.round(node.velocity.y * 40) + ":" + Math.round(node.velocity.z * 40) + ":"
+                + Math.round(node.yaw / 5.0f) + ":" + node.onGround + ":" + node.sprinting + ":"
+                + node.sneaking;
+    }
+
+    private static String diversityBucket(Node node) {
+        double speed = StrictMath.sqrt(node.velocity.x * node.velocity.x + node.velocity.z * node.velocity.z);
+        int velocityHeading = speed < 0.02 ? 0
+                : Math.round(wrapYaw((float) StrictMath.toDegrees(
+                        StrictMath.atan2(-node.velocity.x, node.velocity.z))) / 30.0f);
+        int velocitySpeed = Math.round((float) speed * 4.0f);
+        return Math.round(node.position.x * 2.0) + ":" + Math.round(node.position.y * 2.0) + ":"
+                + Math.round(node.position.z * 2.0) + ":" + velocityHeading + ":" + velocitySpeed + ":"
+                + Math.round(node.yaw / 45.0f) + ":" + node.onGround + ":" + node.sprinting + ":"
                 + node.sneaking;
     }
 
