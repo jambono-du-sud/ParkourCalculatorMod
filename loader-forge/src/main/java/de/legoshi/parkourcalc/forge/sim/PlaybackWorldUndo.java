@@ -36,19 +36,29 @@ public final class PlaybackWorldUndo {
     }
 
     private WorldServer world;
+    private IntegratedServer captureServer;
     private IWorldEventListener listener;
     private final List<Change> changes = new ArrayList<>();
     private final Map<BlockPos, IBlockState> originalStates = new LinkedHashMap<>();
+    private WorldServer pendingWorld;
+    private IntegratedServer pendingServer;
+    private List<Change> pendingChanges;
+    private Map<BlockPos, IBlockState> pendingOriginalStates;
     //?} else {
     /*private static boolean warnedUnsupported;
     *///?}
 
     public void begin() {
         //? if >=1.12 {
-        finish();
+        finishCapture();
+        pendingWorld = null;
+        pendingServer = null;
+        pendingChanges = null;
+        pendingOriginalStates = null;
         if (!Minecraft.getMinecraft().isSingleplayer()) return;
         IntegratedServer server = Minecraft.getMinecraft().getIntegratedServer();
         if (server == null || McClient.world() == null) return;
+        captureServer = server;
         final int dimension = McClient.world().provider.getDimension();
         runOnServer(server, new Runnable() {
             @Override
@@ -92,30 +102,56 @@ public final class PlaybackWorldUndo {
         *///?}
     }
 
-    public void finish() {
+    public void finishCapture() {
         //? if >=1.12 {
         final WorldServer capturedWorld = world;
         if (capturedWorld == null) return;
-        IntegratedServer server = Minecraft.getMinecraft().getIntegratedServer();
-        Runnable restore = new Runnable() {
+        final IntegratedServer server = captureServer;
+        Runnable stopRecording = new Runnable() {
             @Override
             public void run() {
                 IWorldEventListener capturedListener = listener;
                 world = null;
+                captureServer = null;
                 listener = null;
                 if (capturedListener != null) capturedWorld.eventListeners.remove(capturedListener);
-                for (int i = changes.size() - 1; i >= 0; i--) {
-                    Change change = changes.get(i);
+                pendingWorld = capturedWorld;
+                pendingServer = server;
+                pendingChanges = new ArrayList<Change>(changes);
+                pendingOriginalStates = new LinkedHashMap<BlockPos, IBlockState>(originalStates);
+                changes.clear();
+                originalStates.clear();
+            }
+        };
+        if (server == null) stopRecording.run();
+        else runOnServer(server, stopRecording);
+        //?}
+    }
+
+    public void rollbackLast() {
+        //? if >=1.12 {
+        final WorldServer capturedWorld = pendingWorld;
+        final IntegratedServer server = pendingServer;
+        final List<Change> capturedChanges = pendingChanges;
+        final Map<BlockPos, IBlockState> capturedOriginalStates = pendingOriginalStates;
+        pendingWorld = null;
+        pendingServer = null;
+        pendingChanges = null;
+        pendingOriginalStates = null;
+        if (capturedWorld == null || capturedChanges == null || capturedOriginalStates == null) return;
+        Runnable restore = new Runnable() {
+            @Override
+            public void run() {
+                for (int i = capturedChanges.size() - 1; i >= 0; i--) {
+                    Change change = capturedChanges.get(i);
                     capturedWorld.setBlockState(change.pos, change.before, SILENT_FLAGS);
                 }
-                for (Map.Entry<BlockPos, IBlockState> entry : originalStates.entrySet()) {
+                for (Map.Entry<BlockPos, IBlockState> entry : capturedOriginalStates.entrySet()) {
                     IBlockState current = capturedWorld.getBlockState(entry.getKey());
                     if (current != entry.getValue()) {
                         capturedWorld.notifyBlockUpdate(entry.getKey(), current, current, 3);
                     }
                 }
-                changes.clear();
-                originalStates.clear();
             }
         };
         if (server == null) restore.run();

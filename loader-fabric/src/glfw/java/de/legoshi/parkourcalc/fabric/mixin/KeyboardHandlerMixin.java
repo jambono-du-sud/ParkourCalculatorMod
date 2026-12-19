@@ -17,13 +17,6 @@ public class KeyboardHandlerMixin {
 
     @Inject(method = "keyPress", at = @At("HEAD"), cancellable = true)
     private void onKey(long window, int glfwKey, int scancode, int action, int modifiers, CallbackInfo ci) {
-        if (action == GLFW.GLFW_PRESS && glfwKey == GLFW.GLFW_KEY_4
-                && (modifiers & GLFW.GLFW_MOD_SHIFT) != 0
-                && FabricParkourCalculator.canDispatchGhostPlaybackHotkey()
-                && FabricParkourCalculator.toggleGhostPlayback()) {
-            ci.cancel();
-            return;
-        }
         FabricParkourCalculator.recordKey(glfwKey, action);
         if (!FabricParkourCalculator.isUiFocused()) {
             if (action == GLFW.GLFW_PRESS && glfwKey == GLFW.GLFW_KEY_ESCAPE && FabricParkourCalculator.placingEscape()) {

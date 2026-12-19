@@ -71,6 +71,8 @@ public class FabricParkourCalculator implements ClientModInitializer {
     public static KeyMapping toggleKeyBinding;
     public static KeyMapping deselectKeyBinding;
     public static KeyMapping playbackKeyBinding;
+    private static KeyMapping ghostPlaybackKeyBinding;
+    private static KeyMapping undoPlaybackKeyBinding;
     public static KeyMapping landingConstraintsKeyBinding;
     public static KeyMapping removeConstraintsKeyBinding;
     public static KeyMapping extendPathAndSolveKeyBinding;
@@ -128,6 +130,8 @@ public class FabricParkourCalculator implements ClientModInitializer {
         toggleKeyBinding = key("key.parkourcalculator.toggle_ui", InputConstants.KEY_G);
         deselectKeyBinding = key("key.parkourcalculator.deselect_all", InputConstants.KEY_L);
         playbackKeyBinding = key("key.parkourcalculator.toggle_playback", InputConstants.KEY_P);
+        ghostPlaybackKeyBinding = key("key.parkourcalculator.toggle_ghost_playback", InputConstants.KEY_4);
+        undoPlaybackKeyBinding = key("key.parkourcalculator.undo_playback", InputConstants.KEY_RSHIFT);
         landingConstraintsKeyBinding = key("key.parkourcalculator.add_landing_constraints", InputConstants.KEY_B);
         removeConstraintsKeyBinding = key("key.parkourcalculator.remove_selected_constraints", InputConstants.KEY_X);
         extendPathAndSolveKeyBinding = key("key.parkourcalculator.extend_path_and_solve_to_block", InputConstants.KEY_U);
@@ -162,6 +166,8 @@ public class FabricParkourCalculator implements ClientModInitializer {
         toggleKeyBinding = register("key.parkourcalculator.toggle_ui", InputConstants.KEY_G, category);
         deselectKeyBinding = register("key.parkourcalculator.deselect_all", InputConstants.KEY_L, category);
         playbackKeyBinding = register("key.parkourcalculator.toggle_playback", InputConstants.KEY_P, category);
+        ghostPlaybackKeyBinding = register("key.parkourcalculator.toggle_ghost_playback", InputConstants.KEY_4, category);
+        undoPlaybackKeyBinding = register("key.parkourcalculator.undo_playback", InputConstants.KEY_RSHIFT, category);
         landingConstraintsKeyBinding = register("key.parkourcalculator.add_landing_constraints", InputConstants.KEY_B, category);
         removeConstraintsKeyBinding = register("key.parkourcalculator.remove_selected_constraints", InputConstants.KEY_X, category);
         extendPathAndSolveKeyBinding = register("key.parkourcalculator.extend_path_and_solve_to_block", InputConstants.KEY_U, category);
@@ -494,6 +500,14 @@ public class FabricParkourCalculator implements ClientModInitializer {
         while (playbackKeyBinding.consumeClick()) {
             playbackPressed = true;
         }
+        boolean ghostPlaybackPressed = false;
+        while (ghostPlaybackKeyBinding.consumeClick()) {
+            ghostPlaybackPressed = true;
+        }
+        boolean undoPlaybackPressed = false;
+        while (undoPlaybackKeyBinding.consumeClick()) {
+            undoPlaybackPressed = true;
+        }
         boolean landingConstraintsPressed = false;
         while (landingConstraintsKeyBinding.consumeClick()) {
             landingConstraintsPressed = true;
@@ -574,6 +588,12 @@ public class FabricParkourCalculator implements ClientModInitializer {
         if (playbackPressed && chordFree) {
             togglePlayback();
         }
+        if (ghostPlaybackPressed && chordFree) {
+            toggleGhostPlayback();
+        }
+        if (undoPlaybackPressed && chordFree && !application.isPlaybackRunning()) {
+            playbackBridge.undoLastPlaybackWorldChanges();
+        }
         if (landingConstraintsPressed && canDispatch) {
             boolean enter = FabricInput.isShiftDown();
             boolean remove = FabricInput.isCtrlDown();
@@ -635,12 +655,6 @@ public class FabricParkourCalculator implements ClientModInitializer {
         }
     }
 
-    public static boolean canDispatchGhostPlaybackHotkey() {
-        Minecraft client = Minecraft.getInstance();
-        return currentScreen(client) == null
-                && (!application.isControlPanelOpen() || !ImGui.getIO().getWantTextInput());
-    }
-
     public static boolean toggleGhostPlayback() {
         PlaybackController pc = application.getPlayback();
         if (pc.isRunning()) {
@@ -662,6 +676,14 @@ public class FabricParkourCalculator implements ClientModInitializer {
         }
         if (key == boundKey(playbackKeyBinding)) {
             togglePlayback();
+            return true;
+        }
+        if (key == boundKey(ghostPlaybackKeyBinding)) {
+            toggleGhostPlayback();
+            return true;
+        }
+        if (key == boundKey(undoPlaybackKeyBinding)) {
+            if (!application.isPlaybackRunning()) playbackBridge.undoLastPlaybackWorldChanges();
             return true;
         }
         if (key == boundKey(landingConstraintsKeyBinding)) {

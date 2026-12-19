@@ -73,6 +73,8 @@ public interface PlaybackBridge {
 
     default void finishPlaybackCapture() {}
 
+    default void undoLastPlaybackWorldChanges() {}
+
     default boolean beginReplica(boolean freezeMouse) {
         return false;
     }

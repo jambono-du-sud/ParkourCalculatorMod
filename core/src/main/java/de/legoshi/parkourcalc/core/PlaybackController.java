@@ -223,8 +223,8 @@ public final class PlaybackController {
         }
         firstTickOnGround = runner.firstTickOnGround();
         onReplayRow.accept(from);
-        bridge.beginReplayLockstep();
         bridge.setGhostPlaybackRequested(ghostPlayback);
+        bridge.beginReplayLockstep();
         bridge.teleport(pos, vel, yaw, carry);
         // Drop any user-held key so the warmup runs with an empty InputRow like the simulator does.
         bridge.releaseAllKeys();
