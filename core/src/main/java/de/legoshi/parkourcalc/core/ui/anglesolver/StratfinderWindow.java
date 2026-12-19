@@ -6,6 +6,7 @@ import de.legoshi.parkourcalc.core.anglesolver.noturn.NoTurnRanking;
 import de.legoshi.parkourcalc.core.anglesolver.noturn.NoTurnResult;
 import de.legoshi.parkourcalc.core.anglesolver.noturn.PoolScreenAccelerator;
 import de.legoshi.parkourcalc.core.imgui.RenderInterface;
+import de.legoshi.parkourcalc.core.ui.Settings;
 import de.legoshi.parkourcalc.core.ui.theme.Controls;
 import de.legoshi.parkourcalc.core.ui.theme.Fonts;
 import de.legoshi.parkourcalc.core.ui.theme.ThemeManager;
@@ -31,10 +32,18 @@ public final class StratfinderWindow implements RenderInterface {
     public enum Ending { NONE, FOUND, CANCELLED, EMPTY }
 
     public interface Host {
-        int MIN_BUDGET_SECONDS = 1;
-        int MAX_BUDGET_SECONDS = 120;
-        int MIN_DEEP_MINUTES = 1;
-        int MAX_DEEP_MINUTES = 180;
+        int MIN_BUDGET_SECONDS = Settings.STRATFINDER_MIN_OPTIMIZE_SECONDS;
+        int MAX_BUDGET_SECONDS = Settings.STRATFINDER_MAX_OPTIMIZE_SECONDS;
+        int MIN_DEEP_MINUTES = Settings.STRATFINDER_MIN_DEEP_MINUTES;
+        int MAX_DEEP_MINUTES = Settings.STRATFINDER_MAX_DEEP_MINUTES;
+        int MIN_SEARCH_MINUTES = Settings.STRATFINDER_MIN_SEARCH_MINUTES;
+        int MAX_SEARCH_MINUTES = Settings.STRATFINDER_MAX_SEARCH_MINUTES;
+        int MIN_POOL_CAP = Settings.STRATFINDER_MIN_POOL_CAP;
+        int MAX_POOL_CAP = Settings.STRATFINDER_MAX_POOL_CAP;
+        int MIN_THREADS = Settings.STRATFINDER_MIN_THREADS;
+        int MAX_THREADS = Settings.STRATFINDER_MAX_THREADS;
+        int MIN_GPU_BATCH_K = Settings.STRATFINDER_MIN_GPU_BATCH_K;
+        int MAX_GPU_BATCH_K = Settings.STRATFINDER_MAX_GPU_BATCH_K;
 
         boolean isBusy();
 
@@ -77,6 +86,22 @@ public final class StratfinderWindow implements RenderInterface {
         int deepMinutes();
 
         void setDeepMinutes(int minutes);
+
+        int searchMinutes();
+
+        void setSearchMinutes(int minutes);
+
+        int poolCap();
+
+        void setPoolCap(int cap);
+
+        int workerThreads();
+
+        void setWorkerThreads(int threads);
+
+        int gpuBatchK();
+
+        void setGpuBatchK(int batchK);
 
         boolean gpuScreening();
 
@@ -126,8 +151,16 @@ public final class StratfinderWindow implements RenderInterface {
             + " key changes (the butterfly and winged neos). Slow; off, the search ends as before.";
     private static final String DEEP_BUDGET_TIP = "Minutes the deep search may run after the ordinary search."
             + " Cancel stops it early and keeps what was found.";
+    private static final String SEARCH_BUDGET_TIP = "Wall-clock budget for the GPU/CPU schedule search. The GPU"
+            + " screens large schedule batches; every promising candidate is still checked by the byte-exact CPU solver.";
+    private static final String POOL_CAP_TIP = "Maximum candidate schedules retained by ordinary search levels. Larger"
+            + " pools use more memory and can improve coverage before byte-exact certification.";
+    private static final String THREADS_TIP = "CPU workers used to generate schedules. Auto uses the available processors."
+            + " The GPU handles screening independently.";
+    private static final String GPU_BATCH_TIP = "Schedules sent to the GPU per batch, in thousands. Larger batches can"
+            + " improve throughput but use more host and graphics memory; the implementation caps host allocation.";
     private static final String GPU_TIP = "Screens the Stratfinder's key schedules on the graphics card through"
-            + " OpenCL instead of the CPU. Needs an OpenCL runtime (any NVIDIA or AMD driver on Windows). The CPU still"
+            + " OpenCL instead of the CPU. Needs an OpenCL runtime provided by a graphics driver. The CPU still"
             + " certifies every strat byte-exactly; when the GPU cannot be used the search falls back to the CPU and the"
             + " Stratfinder window says so.";
     private static final String INPUTS_TIP = "Input changes a player makes: key presses and releases across the"
@@ -139,14 +172,18 @@ public final class StratfinderWindow implements RenderInterface {
             + " Bright once the strat has been optimized for the budget; muted while it is only certified.\n\nClick"
             + " to sort furthest first; ties fall back to the easiest order.";
     private static final float WIN_W = 640f;
-    private static final float WIN_H = 540f;
+    private static final float WIN_H = 620f;
     private static final float MIN_W = 480f;
-    private static final float MIN_H = 420f;
+    private static final float MIN_H = 460f;
     private static final int MAX_FACING_SEGMENTS = 4;
 
     private final Host host;
     private final int[] budgetBuf = new int[1];
     private final int[] deepBuf = new int[1];
+    private final int[] searchBuf = new int[1];
+    private final int[] poolBuf = new int[1];
+    private final int[] threadsBuf = new int[1];
+    private final int[] gpuBatchBuf = new int[1];
     private boolean open;
 
     public StratfinderWindow(Host host) {
@@ -172,7 +209,7 @@ public final class StratfinderWindow implements RenderInterface {
         ImGui.setNextWindowSize(WIN_W * scale, WIN_H * scale, ImGuiCond.FirstUseEver);
         ImGui.setNextWindowPos(io.getDisplaySizeX() * 0.5f - WIN_W * 0.5f * scale, 120f, ImGuiCond.FirstUseEver);
         ImGui.setNextWindowSizeConstraints(MIN_W * scale, MIN_H * scale, Float.MAX_VALUE, Float.MAX_VALUE);
-        int flags = ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
+        int flags = ImGuiWindowFlags.NoCollapse;
         ThemeManager.pushHeaderChrome();
         boolean visible = ImGui.begin(WINDOW_ID, flags);
         if (visible) drawTitleBar(scale);
@@ -234,7 +271,39 @@ public final class StratfinderWindow implements RenderInterface {
         }
         Controls.popInputFrameHeight();
         if (busy) ImGui.endDisabled();
-        ImGui.setCursorPosY(rowY + rowH + ImGui.getStyle().getItemSpacingY());
+
+        float optionsEndY = Math.max(ImGui.getCursorPosY(), rowY + rowH + ImGui.getStyle().getItemSpacingY());
+        if (busy) ImGui.beginDisabled(true);
+        if (ImGui.collapsingHeader("Search capacity")) {
+            Controls.pushInputFrameHeight();
+            searchBuf[0] = host.searchMinutes();
+            ImGui.setNextItemWidth(Math.max(1f, sliderEndX - ImGui.getCursorPosX()));
+            if (Controls.sliderInt("##strat_search_minutes", searchBuf, Host.MIN_SEARCH_MINUTES,
+                    Host.MAX_SEARCH_MINUTES, "%d min search")) host.setSearchMinutes(searchBuf[0]);
+            TooltipUtil.onHover(SEARCH_BUDGET_TIP);
+
+            poolBuf[0] = host.poolCap();
+            ImGui.setNextItemWidth(Math.max(1f, sliderEndX - ImGui.getCursorPosX()));
+            if (Controls.sliderInt("##strat_pool_cap", poolBuf, Host.MIN_POOL_CAP, Host.MAX_POOL_CAP,
+                    "%d candidate pool")) host.setPoolCap(poolBuf[0]);
+            TooltipUtil.onHover(POOL_CAP_TIP);
+
+            threadsBuf[0] = host.workerThreads();
+            ImGui.setNextItemWidth(Math.max(1f, sliderEndX - ImGui.getCursorPosX()));
+            if (Controls.sliderInt("##strat_workers", threadsBuf, Host.MIN_THREADS, Host.MAX_THREADS,
+                    "%d CPU workers")) host.setWorkerThreads(threadsBuf[0]);
+            TooltipUtil.onHover(THREADS_TIP);
+
+            gpuBatchBuf[0] = host.gpuBatchK();
+            ImGui.setNextItemWidth(Math.max(1f, sliderEndX - ImGui.getCursorPosX()));
+            if (Controls.sliderInt("##strat_gpu_batch", gpuBatchBuf, Host.MIN_GPU_BATCH_K,
+                    Host.MAX_GPU_BATCH_K, "%dK GPU batch")) host.setGpuBatchK(gpuBatchBuf[0]);
+            TooltipUtil.onHover(GPU_BATCH_TIP);
+            Controls.popInputFrameHeight();
+        }
+        if (busy) ImGui.endDisabled();
+        optionsEndY = Math.max(optionsEndY, ImGui.getCursorPosY());
+        ImGui.setCursorPosY(optionsEndY);
         ThemeManager.paddedSeparator();
         if (busy) {
             if (Controls.secondaryButton("Cancel")) host.cancel();

@@ -14,7 +14,7 @@ Shared guidance for AI coding agents and contributors. This is the canonical gui
 ```
 core/                  Java 8.  ImGui-only UI/data + the angle solver. No MC, Fabric, Forge, or LWJGL imports.
 forge-core/            Java 8.  Shared for both Forge loaders: lwjgl2/ ImGui bootstrap, sim/ sprint machine. No MC imports.
-gpu/                   Java 8.  OpenCL (JOCL) implementation of core's SchedulePoolScreen port: the stratfinder's disk prefilter and affine screen on the graphics card. No MC imports; every loader bundles it, the CPU path stays the default.
+gpu/                   Java 8.  OpenCL (JOCL) implementation of core's SchedulePoolScreen port: the stratfinder's disk prefilter and affine screen on the graphics card. No MC imports; every loader bundles it, with CPU fallback and byte-exact certification.
 loader-fabric/         Stonecutter tree, one source set for every Fabric target: 26.3 (Java 25, active), 1.21.3 (Java 21), 1.20.4 (Java 17). Loom, LWJGL3. MC-touching sim/render/mixins/entry point. Shared source under src/client/java; per-subsystem variants under src/renderpearl (26.x) vs src/blaze3d (1.21.3, 1.20.4) and src/sdl (26.3) vs src/glfw (older).
 loader-forge/          Stonecutter tree, one source set for both Forge targets: 1.12.2 (active) and 1.8.9. Java 8, Unimined, LWJGL2. MC-touching code under src/main/java.
 ```

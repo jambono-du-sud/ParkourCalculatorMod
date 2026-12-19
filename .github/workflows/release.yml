@@ -43,9 +43,8 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          all=$(for dir in loader-*/versions/*/; do
-            tree=${dir%%/*}
-            echo "${tree#loader-}/$(basename "$dir")"
+          all=$(for dir in loader-fabric/versions/*/; do
+            echo "fabric/$(basename "$dir")"
           done)
           only=''
           if [ -f .github/release-targets.json ] && [ "$(jq -r .version .github/release-targets.json)" = "$VERSION" ]; then
@@ -58,11 +57,7 @@ jobs:
           [ -n "$targets" ] || { echo "no loader target left to release"; exit 1; }
           echo "$targets"
           echo "targets=$(echo "$targets" | jq -R '{loader: split("/")[0], mc: split("/")[1]}' | jq -cs '{include: .}')" >> "$GITHUB_OUTPUT"
-          if [ -z "$only" ]; then
-            echo "tasks=build" >> "$GITHUB_OUTPUT"
-          else
-            echo "tasks=:core:build $(echo "$targets" | sed 's#^#:loader-#; s#/#:#; s#$#:build#' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
-          fi
+          echo "tasks=:core:build $(echo "$targets" | sed 's#^#:loader-#; s#/#:#; s#$#:build#' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
 
       - name: build
         run: ./gradlew ${{ steps.targets.outputs.tasks }} -x tableStyleCheck -PslowTests -PreleaseVersion=${{ steps.version.outputs.version }} -Dorg.gradle.java.home="$JAVA_HOME"
