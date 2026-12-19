@@ -159,13 +159,17 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
         for (IAttributeInstance sourceAttribute : source.getAttributeMap().getAllAttributes()) {
             IAttributeInstance ghostAttribute = ghost.getAttributeMap().getAttributeInstance(sourceAttribute.getAttribute());
             if (ghostAttribute == null) continue;
+            //? if >=1.12 {
             for (AttributeModifier modifier : new ArrayList<AttributeModifier>(ghostAttribute.getModifiers())) {
                 ghostAttribute.removeModifier(modifier);
             }
+            //?}
             ghostAttribute.setBaseValue(sourceAttribute.getBaseValue());
+            //? if >=1.12 {
             for (AttributeModifier modifier : sourceAttribute.getModifiers()) {
                 ghostAttribute.applyModifier(modifier);
             }
+            //?}
         }
         ghost.capabilities.disableDamage = source.capabilities.disableDamage;
         ghost.capabilities.isFlying = source.capabilities.isFlying;
