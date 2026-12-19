@@ -54,6 +54,7 @@ public final class SettingsIO {
         clampScaleIndex(settings);
         clampArrowMode(settings);
         clampReplayStartDelay(settings);
+        clampStratfinder(settings);
         normalizeTickInfoStats(settings);
     }
 
@@ -112,6 +113,25 @@ public final class SettingsIO {
         } else if (settings.replayStartDelayTicks > Settings.MAX_REPLAY_START_DELAY_TICKS) {
             settings.replayStartDelayTicks = Settings.MAX_REPLAY_START_DELAY_TICKS;
         }
+    }
+
+    private static void clampStratfinder(Settings settings) {
+        settings.stratfinderOptimizeSeconds = clamp(settings.stratfinderOptimizeSeconds,
+                Settings.STRATFINDER_MIN_OPTIMIZE_SECONDS, Settings.STRATFINDER_MAX_OPTIMIZE_SECONDS);
+        settings.stratfinderDeepMinutes = clamp(settings.stratfinderDeepMinutes,
+                Settings.STRATFINDER_MIN_DEEP_MINUTES, Settings.STRATFINDER_MAX_DEEP_MINUTES);
+        settings.stratfinderSearchMinutes = clamp(settings.stratfinderSearchMinutes,
+                Settings.STRATFINDER_MIN_SEARCH_MINUTES, Settings.STRATFINDER_MAX_SEARCH_MINUTES);
+        settings.stratfinderPoolCap = clamp(settings.stratfinderPoolCap,
+                Settings.STRATFINDER_MIN_POOL_CAP, Settings.STRATFINDER_MAX_POOL_CAP);
+        settings.stratfinderThreads = clamp(settings.stratfinderThreads,
+                Settings.STRATFINDER_MIN_THREADS, Settings.STRATFINDER_MAX_THREADS);
+        settings.stratfinderGpuBatchK = clamp(settings.stratfinderGpuBatchK,
+                Settings.STRATFINDER_MIN_GPU_BATCH_K, Settings.STRATFINDER_MAX_GPU_BATCH_K);
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private static void normalizeTickInfoStats(Settings settings) {

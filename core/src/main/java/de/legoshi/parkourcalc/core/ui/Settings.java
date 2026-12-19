@@ -2,6 +2,25 @@ package de.legoshi.parkourcalc.core.ui;
 
 public final class Settings {
 
+    public static final int STRATFINDER_MIN_SEARCH_MINUTES = 1;
+    public static final int STRATFINDER_MAX_SEARCH_MINUTES = 120;
+    public static final int STRATFINDER_DEFAULT_SEARCH_MINUTES = 4;
+    public static final int STRATFINDER_MIN_OPTIMIZE_SECONDS = 1;
+    public static final int STRATFINDER_MAX_OPTIMIZE_SECONDS = 120;
+    public static final int STRATFINDER_DEFAULT_OPTIMIZE_SECONDS = 10;
+    public static final int STRATFINDER_MIN_DEEP_MINUTES = 1;
+    public static final int STRATFINDER_DEFAULT_DEEP_MINUTES = 60;
+    public static final int STRATFINDER_MIN_POOL_CAP = 1000;
+    public static final int STRATFINDER_MAX_POOL_CAP = 32000;
+    public static final int STRATFINDER_DEFAULT_POOL_CAP = 4000;
+    public static final int STRATFINDER_MIN_THREADS = 0;
+    public static final int STRATFINDER_MAX_THREADS = 64;
+    public static final int STRATFINDER_DEFAULT_THREADS = 0;
+    public static final int STRATFINDER_MIN_GPU_BATCH_K = 16;
+    public static final int STRATFINDER_MAX_GPU_BATCH_K = 256;
+    public static final int STRATFINDER_DEFAULT_GPU_BATCH_K = 64;
+    public static final int STRATFINDER_MAX_DEEP_MINUTES = 1440;
+
     public static final float[] PRESET_SCALES = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f};
     public static final int DEFAULT_SCALE_INDEX = 3;
     public static final int AUTO_SCALE_INDEX = -1;
@@ -253,7 +272,15 @@ public final class Settings {
     public int onejumpMacroMode = 0;
     public int onejumpMacroDelayMs = 1000;
     public boolean onejumpTurnTiming = true;
-    public boolean stratfinderGpu = false;
+    public boolean stratfinderGpu = true;
+    public boolean stratfinderDeepSearch = false;
+    public boolean stratfinderPlayable = true;
+    public int stratfinderDeepMinutes = STRATFINDER_DEFAULT_DEEP_MINUTES;
+    public int stratfinderOptimizeSeconds = STRATFINDER_DEFAULT_OPTIMIZE_SECONDS;
+    public int stratfinderSearchMinutes = STRATFINDER_DEFAULT_SEARCH_MINUTES;
+    public int stratfinderPoolCap = STRATFINDER_DEFAULT_POOL_CAP;
+    public int stratfinderThreads = STRATFINDER_DEFAULT_THREADS;
+    public int stratfinderGpuBatchK = STRATFINDER_DEFAULT_GPU_BATCH_K;
     public boolean onejumpOffsetLive = true;
     public boolean onejumpOffsetHover = true;
     public boolean onejumpStopKeysOnFail = false;
@@ -398,7 +425,15 @@ public final class Settings {
         onejumpMacroMode = 0;
         onejumpMacroDelayMs = 1000;
         onejumpTurnTiming = true;
-        stratfinderGpu = false;
+        stratfinderGpu = true;
+        stratfinderDeepSearch = false;
+        stratfinderPlayable = true;
+        stratfinderDeepMinutes = STRATFINDER_DEFAULT_DEEP_MINUTES;
+        stratfinderOptimizeSeconds = STRATFINDER_DEFAULT_OPTIMIZE_SECONDS;
+        stratfinderSearchMinutes = STRATFINDER_DEFAULT_SEARCH_MINUTES;
+        stratfinderPoolCap = STRATFINDER_DEFAULT_POOL_CAP;
+        stratfinderThreads = STRATFINDER_DEFAULT_THREADS;
+        stratfinderGpuBatchK = STRATFINDER_DEFAULT_GPU_BATCH_K;
         onejumpOffsetLive = true;
         onejumpOffsetHover = true;
         onejumpStopKeysOnFail = false;
