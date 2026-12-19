@@ -2,7 +2,9 @@ package de.legoshi.parkourcalc.forge;
 
 import de.legoshi.parkourcalc.core.Application;
 import de.legoshi.parkourcalc.core.anglesolver.noturn.PoolScreenAccelerator;
+import de.legoshi.parkourcalc.core.PathfinderAccelerator;
 import de.legoshi.parkourcalc.gpu.OpenClPoolScreen;
+import de.legoshi.parkourcalc.gpu.OpenClPathfinderRanking;
 import de.legoshi.parkourcalc.core.PlaybackController;
 import de.legoshi.parkourcalc.core.anglesolver.BlockSelection;
 import de.legoshi.parkourcalc.core.save.FileSystemSaveStore;
@@ -142,6 +144,7 @@ public class ForgeParkourCalculator {
         application.getRecorder().setKeyCodes("lwjgl2");
         application.setBlockPicker(new ForgeBlockPicker());
         PoolScreenAccelerator.register(new OpenClPoolScreen.Factory());
+        PathfinderAccelerator.register(new OpenClPathfinderRanking.Factory());
         application.initSettingsStorage(configPath);
         blockCaptureEnabled = application.getSettings().experimentalBlockCapture;
         application.setPhysicsVariant(BpkModBridge.physicsVariant());

@@ -240,6 +240,10 @@ public final class Settings {
     public boolean viewServerEvents = DEFAULT_VIEW_SERVER_EVENTS;
     public boolean viewPerf = DEFAULT_VIEW_PERF_INFO;
     public boolean viewAngleSolver = DEFAULT_VIEW_ANGLE_SOLVER;
+    public boolean viewPathfinder = false;
+    public boolean pathfinderGpu = false;
+    public boolean pathfinderUnlimitedBudget = true;
+    public int pathfinderTimeBudgetSeconds = 30;
     public boolean viewVelocityMap = DEFAULT_VIEW_VELOCITY_MAP;
     public boolean viewTurnProfile = DEFAULT_VIEW_TURN_PROFILE;
     public boolean viewSenseFinder = DEFAULT_VIEW_SENSE_FINDER;
@@ -381,6 +385,10 @@ public final class Settings {
         viewServerEvents = DEFAULT_VIEW_SERVER_EVENTS;
         viewPerf = DEFAULT_VIEW_PERF_INFO;
         viewAngleSolver = DEFAULT_VIEW_ANGLE_SOLVER;
+        viewPathfinder = false;
+        pathfinderGpu = false;
+        pathfinderUnlimitedBudget = true;
+        pathfinderTimeBudgetSeconds = 30;
         viewVelocityMap = DEFAULT_VIEW_VELOCITY_MAP;
         viewTurnProfile = DEFAULT_VIEW_TURN_PROFILE;
         viewSenseFinder = DEFAULT_VIEW_SENSE_FINDER;

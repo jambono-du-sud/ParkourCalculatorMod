@@ -11,7 +11,9 @@ import com.mojang.renderpearl.api.commands.RenderPass;
 import de.legoshi.parkourcalc.core.Application;
 import de.legoshi.parkourcalc.core.BlockPlacing;
 import de.legoshi.parkourcalc.core.anglesolver.noturn.PoolScreenAccelerator;
+import de.legoshi.parkourcalc.core.PathfinderAccelerator;
 import de.legoshi.parkourcalc.gpu.OpenClPoolScreen;
+import de.legoshi.parkourcalc.gpu.OpenClPathfinderRanking;
 import de.legoshi.parkourcalc.core.PlaybackController;
 import de.legoshi.parkourcalc.core.anglesolver.BlockSelection;
 import de.legoshi.parkourcalc.core.io.OsSystemBridge;
@@ -184,6 +186,7 @@ public class FabricParkourCalculator implements ClientModInitializer {
         //?}
 
         PoolScreenAccelerator.register(new OpenClPoolScreen.Factory());
+        PathfinderAccelerator.register(new OpenClPathfinderRanking.Factory());
         application.initSettingsStorage(
                 FabricLoader.getInstance().getConfigDir().resolve("parkourcalculator.json")
         );

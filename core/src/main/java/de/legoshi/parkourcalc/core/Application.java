@@ -32,6 +32,7 @@ import de.legoshi.parkourcalc.core.ui.InputRow;
 import de.legoshi.parkourcalc.core.ui.MainWindowOverlay;
 import de.legoshi.parkourcalc.core.ui.OverlayManager;
 import de.legoshi.parkourcalc.core.ui.PerfOverlay;
+import de.legoshi.parkourcalc.core.ui.PathfinderWindow;
 import de.legoshi.parkourcalc.core.ui.SelectionManager;
 import de.legoshi.parkourcalc.core.ui.WorldPick;
 import de.legoshi.parkourcalc.core.ui.Settings;
@@ -88,6 +89,7 @@ public final class Application {
     private final ConstraintSelection constraintSelection = new ConstraintSelection();
     private de.legoshi.parkourcalc.core.render.ConstraintBoxSource constraintSource = de.legoshi.parkourcalc.core.render.ConstraintBoxSource.NONE;
     private final SimulationRunner runner;
+    private final PathfinderController pathfinder;
     private final BoxDragController dragController;
     private final StartDragController startDragController;
     private final BoxSelectController selectController;
@@ -131,6 +133,7 @@ public final class Application {
         this.simulator = simulator;
         this.selection = new SelectionManager(mc);
         this.runner = new SimulationRunner(simulator);
+        this.pathfinder = new PathfinderController(simulator, runner, inputData, mc, this::onUserChange);
         this.saveController = new SaveController(inputData, runner, mc, this::runSimulation);
         this.saveController.setRetriggerFrom(this::runSimulation);
         this.startDragController = new StartDragController(runner, boxController, selection,
@@ -297,6 +300,74 @@ public final class Application {
         AngleSolverWindow angleSolverWindow = new AngleSolverWindow(angleSolverState, settings, inputData::size, angleSolverEngine, velocityMapController.widget(), graphStore, graphEditorWindow);
         angleSolverWindow.setApplySurfaceState(this::applyPathSurfaceState);
         this.angleSolverWindow = angleSolverWindow;
+        PathfinderWindow pathfinderWindow = new PathfinderWindow(new PathfinderWindow.Host() {
+            @Override
+            public int rowCount() {
+                return inputData.size();
+            }
+
+            @Override
+            public int selectedTick() {
+                int row = selection.singleSelectedRow();
+                return row < 0 ? -1 : row + 1;
+            }
+
+            @Override
+            public String startBlockLabel() {
+                return pathfinder.startBlockLabel();
+            }
+
+            @Override
+            public String targetBlockLabel() {
+                return pathfinder.targetBlockLabel();
+            }
+
+            @Override
+            public boolean captureStartBlock() {
+                return pathfinder.captureStartBlock();
+            }
+
+            @Override
+            public boolean captureTargetBlock() {
+                return pathfinder.captureTargetBlock();
+            }
+
+            @Override
+            public boolean isBusy() {
+                return pathfinder.isBusy();
+            }
+
+            @Override
+            public String status() {
+                return pathfinder.status();
+            }
+
+            @Override
+            public String stage() {
+                return pathfinder.stage();
+            }
+
+            @Override
+            public double progress() {
+                return pathfinder.progress();
+            }
+
+            @Override
+            public double elapsedSeconds() {
+                return pathfinder.elapsedSeconds();
+            }
+
+            @Override
+            public void start(int firstTick, int lastTick, boolean unlimited, int budgetSeconds, boolean gpu) {
+                pathfinder.start(firstTick, lastTick, unlimited, budgetSeconds, gpu);
+            }
+
+            @Override
+            public void cancel() {
+                pathfinder.cancel();
+            }
+        }, settings, this::saveSettings);
+        overlayManager.register(pathfinderWindow);
         angleSolverWindow.setPlayerYawSupplier(mc::getPlayerYaw);
         angleSolverWindow.setTeleportAtRow(t -> t >= 0 && t < inputData.size() && inputData.get(t).isTeleportEnabled());
         runTicks = new RunTicksController(angleSolverState, angleSolverEngine, inputData, constraintSelection,
@@ -483,6 +554,7 @@ public final class Application {
     }
 
     public void applyPairedSimulationChange() {
+        if (pathfinder.isBusy()) pathfinder.cancel();
         Vec3dCore startPos = runner.getStartPosition();
         Vec3dCore startVel = runner.getStartVelocity();
         float startYaw = runner.getStartYaw();
@@ -524,6 +596,7 @@ public final class Application {
     }
 
     private void runSimulation(int requestedDirtyTick) {
+        if (pathfinder.isBusy()) pathfinder.cancel();
         if (senseSearch != null) senseSearch.invalidate();
         if (!mc.isReady()) return;
         if (!saveController.isSessionActive()) return;
@@ -601,6 +674,7 @@ public final class Application {
 
     /** Fired by the loader on disconnect / world join. */
     public void onWorldChange() {
+        if (pathfinder.isBusy()) pathfinder.cancel();
         blockPlacing.reset();
         blockOverrideWorld.releaseAll();
         runner.invalidate();
@@ -769,6 +843,7 @@ public final class Application {
             undoController.tick(System.nanoTime());
         }
         pollSolver();
+        pathfinder.tick();
         blockPlacing.tick();
         if (noTurnSearch != null) noTurnSearch.poll();
         if (senseSearch != null) senseSearch.poll();
