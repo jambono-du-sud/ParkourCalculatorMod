@@ -39,6 +39,7 @@ public class FakePlaybackBridge implements PlaybackBridge {
     public boolean replicaAllowed = true;
     public boolean replicaActive;
     public boolean replicaFreezeMouse;
+    public boolean ghostPlaybackRequested;
     public int beginReplicaCalls;
     public int endReplicaCalls;
     public int playerKeyMask;
@@ -46,6 +47,7 @@ public class FakePlaybackBridge implements PlaybackBridge {
     @Override public boolean isSingleplayer() { return singleplayer; }
     @Override public boolean supportsMultiplayerPlayback() { return multiplayerPlayback; }
     @Override public boolean isGamePaused() { return paused; }
+    @Override public void setGhostPlaybackRequested(boolean requested) { ghostPlaybackRequested = requested; }
 
     @Override
     public void teleport(Vec3dCore pos, Vec3dCore vel, float yaw, Checkpoint carry) {

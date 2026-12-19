@@ -635,6 +635,23 @@ public class FabricParkourCalculator implements ClientModInitializer {
         }
     }
 
+    public static boolean canDispatchGhostPlaybackHotkey() {
+        Minecraft client = Minecraft.getInstance();
+        return currentScreen(client) == null
+                && (!application.isControlPanelOpen() || !ImGui.getIO().getWantTextInput());
+    }
+
+    public static boolean toggleGhostPlayback() {
+        PlaybackController pc = application.getPlayback();
+        if (pc.isRunning()) {
+            pc.stop();
+            return true;
+        }
+        if (!pc.canStart()) return false;
+        pc.startAsGhost();
+        return pc.isRunning();
+    }
+
     public static boolean dispatchOverlayHotkey(int key) {
         Minecraft client = Minecraft.getInstance();
         if (client.getWindow() == null) return false;

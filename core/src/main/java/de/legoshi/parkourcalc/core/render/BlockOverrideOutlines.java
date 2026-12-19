@@ -27,7 +27,7 @@ public final class BlockOverrideOutlines {
     }
 
     public static boolean shouldRender(Settings settings, BlockOverrideWorld world) {
-        if (world == null || !world.isAvailable()) return false;
+        if (world == null) return false;
         boolean allowRegularRows = !world.isReplaying() || settings.blockOverrideOutlinesDuringReplay;
         return (allowRegularRows && world.preview() != null) || hasVisibleRows(settings, world, allowRegularRows);
     }

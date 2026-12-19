@@ -11,6 +11,8 @@ import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.client.settings.KeyBinding;
+import net.minecraft.entity.ai.attributes.AttributeModifier;
+import net.minecraft.entity.ai.attributes.IAttributeInstance;
 //? if >=1.12
 import net.minecraft.entity.SharedMonsterAttributes;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -26,6 +28,7 @@ import net.minecraft.server.integrated.IntegratedServer;
 import net.minecraft.util.MouseHelper;
 import net.minecraft.util.MovementInput;
 
+import java.util.ArrayList;
 import java.util.UUID;
 
 @SuppressWarnings("DuplicatedCode")
@@ -42,6 +45,8 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
     private final InputRow currentRow = new InputRow();
     private MovementInput originalInput;
     private boolean ghostMode;
+    private boolean ghostPlaybackRequested;
+    private int previousCameraType = -1;
     private GhostPlayerEntity ghost;
     private MouseHelper originalMouseHelper;
     private final PlaybackWorldUndo playbackWorldUndo = new PlaybackWorldUndo();
@@ -108,6 +113,7 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
         removeGhostEntity();
         GhostPlayerEntity g = new GhostPlayerEntity(world, client.getGameProfile());
         g.setInput(currentRow);
+        copyPlayerState(g, client);
         g.setLocationAndAngles(pos.x, pos.y, pos.z, yaw, client.rotationPitch);
         g.renderYawOffset = yaw;
         g.prevRenderYawOffset = yaw;
@@ -137,7 +143,43 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
             originalMouseHelper = mc.mouseHelper;
             mc.mouseHelper = new FrozenMouseHelper();
         }
+        if (previousCameraType < 0) {
+            previousCameraType = mc.gameSettings.thirdPersonView;
+        }
+        mc.gameSettings.thirdPersonView = 1;
         mc.setRenderViewEntity(g);
+    }
+
+    private static void copyPlayerState(GhostPlayerEntity ghost, EntityPlayerSP source) {
+        for (int i = 0; i < source.inventory.getSizeInventory(); i++) {
+            net.minecraft.item.ItemStack stack = source.inventory.getStackInSlot(i);
+            ghost.inventory.setInventorySlotContents(i, stack == null ? null : stack.copy());
+        }
+        ghost.inventory.currentItem = source.inventory.currentItem;
+        for (IAttributeInstance sourceAttribute : source.getAttributeMap().getAllAttributes()) {
+            IAttributeInstance ghostAttribute = ghost.getAttributeMap().getAttributeInstance(sourceAttribute.getAttribute());
+            if (ghostAttribute == null) continue;
+            for (AttributeModifier modifier : new ArrayList<AttributeModifier>(ghostAttribute.getModifiers())) {
+                ghostAttribute.removeModifier(modifier);
+            }
+            ghostAttribute.setBaseValue(sourceAttribute.getBaseValue());
+            for (AttributeModifier modifier : sourceAttribute.getModifiers()) {
+                ghostAttribute.applyModifier(modifier);
+            }
+        }
+        ghost.capabilities.disableDamage = source.capabilities.disableDamage;
+        ghost.capabilities.isFlying = source.capabilities.isFlying;
+        ghost.capabilities.allowFlying = source.capabilities.allowFlying;
+        ghost.capabilities.isCreativeMode = source.capabilities.isCreativeMode;
+        ghost.capabilities.allowEdit = source.capabilities.allowEdit;
+        ghost.capabilities.setFlySpeed(source.capabilities.getFlySpeed());
+        ghost.capabilities.setPlayerWalkSpeed(source.capabilities.getWalkSpeed());
+        ghost.setHealth(Math.min(source.getHealth(), ghost.getMaxHealth()));
+        ghost.getFoodStats().setFoodLevel(source.getFoodStats().getFoodLevel());
+        ghost.getFoodStats().setFoodSaturationLevel(source.getFoodStats().getSaturationLevel());
+        ghost.setAir(source.getAir());
+        ghost.setSprinting(source.isSprinting());
+        ghost.setSneaking(source.isSneaking());
     }
 
     void syncFrozenPlayerToServer() {
@@ -183,8 +225,13 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
         if (ghost != null && mc.getRenderViewEntity() == ghost && McClient.player() != null) {
             mc.setRenderViewEntity(McClient.player());
         }
+        if (previousCameraType >= 0) {
+            mc.gameSettings.thirdPersonView = previousCameraType;
+            previousCameraType = -1;
+        }
         removeGhostEntity();
         ghostMode = false;
+        ghostPlaybackRequested = false;
     }
 
     private void removeGhostEntity() {
@@ -203,7 +250,7 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
 
     @Override
     public void teleport(Vec3dCore pos, Vec3dCore vel, float yaw, de.legoshi.parkourcalc.core.sim.Checkpoint carry) {
-        if (!isSingleplayer()) {
+        if (!isSingleplayer() || ghostPlaybackRequested) {
             beginGhostPlayback(pos, vel, yaw, carry);
             return;
         }
@@ -412,11 +459,22 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
 
     @Override
     public void setHotbarSlot(int slotZeroBased) {
-        if (ghostMode) return;
         if (slotZeroBased < 0 || slotZeroBased > 8) return;
+        if (ghostMode) {
+            if (ghost != null) ghost.inventory.currentItem = slotZeroBased;
+            return;
+        }
         EntityPlayerSP p = McClient.player();
         if (p == null) return;
         p.inventory.currentItem = slotZeroBased;
+    }
+
+    @Override
+    public void setGhostPlaybackRequested(boolean requested) {
+        if (!requested && ghostPlaybackRequested && ghostMode && isSingleplayer()) {
+            endGhostPlayback();
+        }
+        ghostPlaybackRequested = requested;
     }
 
     private static boolean isPairedSimulationOn() {

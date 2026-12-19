@@ -275,6 +275,12 @@ public class ForgeParkourCalculator {
         int key = Keyboard.getEventKey();
         if (key == Keyboard.KEY_NONE) return;
         boolean down = Keyboard.getEventKeyState();
+        if (down && key == Keyboard.KEY_4
+                && (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT))
+                && Minecraft.getMinecraft().currentScreen == null
+                && toggleGhostPlayback()) {
+            return;
+        }
         if (down && key == Keyboard.KEY_ESCAPE && application.placingEscape()) return;
         if (down && Minecraft.getMinecraft().currentScreen == null && application.getSettings().undoRedoWithoutUi
                 && Lwjgl2InputState.isEditChordPress(key)) {
@@ -411,6 +417,17 @@ public class ForgeParkourCalculator {
         } else if (pc.canStart()) {
             pc.start();
         }
+    }
+
+    private boolean toggleGhostPlayback() {
+        PlaybackController pc = application.getPlayback();
+        if (pc.isRunning()) {
+            pc.stop();
+            return true;
+        }
+        if (!pc.canStart()) return false;
+        pc.startAsGhost();
+        return pc.isRunning();
     }
 
     @SubscribeEvent

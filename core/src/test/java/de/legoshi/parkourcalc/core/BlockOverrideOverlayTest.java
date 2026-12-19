@@ -44,4 +44,17 @@ public class BlockOverrideOverlayTest {
         settings.viewBlockOverrides = true;
         assertFalse(BlockOverrideOutlines.shouldRender(settings, world));
     }
+
+    @Test
+    public void playerPlacementsRenderWhenBlockPatchingIsUnavailable() {
+        InputData data = new InputData();
+        data.addRows(0, 1);
+        data.getBlockOverrides().add(new BlockOverride(1, BlockOverride.NO_END, 1, 64, 1, "stone", "air", true));
+        BlockOverrideWorld world = new BlockOverrideWorld(data, new SelectionManager(new FakeMinecraftAccess()));
+        Settings settings = new Settings();
+        settings.showPlayerPlacementOverlays = true;
+
+        assertFalse(world.isAvailable());
+        assertTrue(BlockOverrideOutlines.shouldRender(settings, world));
+    }
 }
