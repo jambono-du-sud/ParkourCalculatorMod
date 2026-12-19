@@ -174,8 +174,8 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
         ghost.getAbilities().mayfly = source.getAbilities().mayfly;
         ghost.getAbilities().instabuild = source.getAbilities().instabuild;
         ghost.getAbilities().mayBuild = source.getAbilities().mayBuild;
-        ghost.getAbilities().flySpeed = source.getAbilities().flySpeed;
-        ghost.getAbilities().walkSpeed = source.getAbilities().walkSpeed;
+        ghost.getAbilities().setFlyingSpeed(source.getAbilities().getFlyingSpeed());
+        ghost.getAbilities().setWalkingSpeed(source.getAbilities().getWalkingSpeed());
         ghost.setHealth(Math.min(source.getHealth(), ghost.getMaxHealth()));
         ghost.getFoodData().setFoodLevel(source.getFoodData().getFoodLevel());
         ghost.getFoodData().setSaturation(source.getFoodData().getSaturationLevel());
