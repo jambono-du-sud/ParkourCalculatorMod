@@ -72,7 +72,7 @@ public final class KeyframePlayerGhosts {
 
     private void remove(KeyframePlayerGhost ghost) {
         WorldClient owner = world;
-        if (owner != null && ghost.world == owner) {
+        if (owner != null) {
             owner.removeEntityFromWorld(ghost.getEntityId());
         }
     }

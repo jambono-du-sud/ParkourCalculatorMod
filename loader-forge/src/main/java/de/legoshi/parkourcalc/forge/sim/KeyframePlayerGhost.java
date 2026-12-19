@@ -9,6 +9,7 @@ public final class KeyframePlayerGhost extends GhostPlayerEntity {
 
     public KeyframePlayerGhost(World world, GameProfile profile) {
         super(world, profile);
+        //? if >=1.12
         setUniqueId(UUID.randomUUID());
     }
 
