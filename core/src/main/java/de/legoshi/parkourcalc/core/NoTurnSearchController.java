@@ -41,8 +41,8 @@ import java.util.function.ObjIntConsumer;
 
 public final class NoTurnSearchController implements StratfinderWindow.Host {
 
-    public static final int DEFAULT_BUDGET_SECONDS = 10;
-    public static final int DEFAULT_DEEP_MINUTES = 60;
+    public static final int DEFAULT_BUDGET_SECONDS = Settings.STRATFINDER_DEFAULT_OPTIMIZE_SECONDS;
+    public static final int DEFAULT_DEEP_MINUTES = Settings.STRATFINDER_DEFAULT_DEEP_MINUTES;
 
     private final InputData inputData;
     private final SimulationRunner runner;
@@ -78,11 +78,15 @@ public final class NoTurnSearchController implements StratfinderWindow.Host {
     private volatile NoTurnProblem problem;
     private volatile JumpConstraint goalWall;
     private volatile NoTurnRanking.Mode rankMode = NoTurnRanking.Mode.EASIEST;
-    private volatile int budgetSeconds = DEFAULT_BUDGET_SECONDS;
+    private volatile int budgetSeconds;
     private volatile int optimizedInPass;
-    private volatile boolean playable = true;
+    private volatile boolean playable;
     private volatile boolean deepSearch;
-    private volatile int deepMinutes = DEFAULT_DEEP_MINUTES;
+    private volatile int deepMinutes;
+    private volatile int searchMinutes;
+    private volatile int poolCap;
+    private volatile int workerThreads;
+    private volatile int gpuBatchK;
     private long startNanos;
     private long endNanos;
     private int startTick;
@@ -105,6 +109,14 @@ public final class NoTurnSearchController implements StratfinderWindow.Host {
         this.otherSolveRunning = otherSolveRunning;
         this.settings = settings;
         this.saveSettings = saveSettings;
+        this.budgetSeconds = settings.stratfinderOptimizeSeconds;
+        this.deepSearch = settings.stratfinderDeepSearch;
+        this.playable = settings.stratfinderPlayable;
+        this.deepMinutes = settings.stratfinderDeepMinutes;
+        this.searchMinutes = settings.stratfinderSearchMinutes;
+        this.poolCap = settings.stratfinderPoolCap;
+        this.workerThreads = settings.stratfinderThreads;
+        this.gpuBatchK = settings.stratfinderGpuBatchK;
     }
 
     @Override
@@ -181,6 +193,8 @@ public final class NoTurnSearchController implements StratfinderWindow.Host {
     @Override
     public void setBudgetSeconds(int seconds) {
         budgetSeconds = Math.max(MIN_BUDGET_SECONDS, Math.min(MAX_BUDGET_SECONDS, seconds));
+        settings.stratfinderOptimizeSeconds = budgetSeconds;
+        saveSettings.run();
     }
 
     @Override
@@ -191,6 +205,8 @@ public final class NoTurnSearchController implements StratfinderWindow.Host {
     @Override
     public void setPlayable(boolean value) {
         playable = value;
+        settings.stratfinderPlayable = value;
+        saveSettings.run();
     }
 
     @Override
@@ -201,6 +217,8 @@ public final class NoTurnSearchController implements StratfinderWindow.Host {
     @Override
     public void setDeepSearch(boolean value) {
         deepSearch = value;
+        settings.stratfinderDeepSearch = value;
+        saveSettings.run();
     }
 
     @Override
@@ -211,6 +229,56 @@ public final class NoTurnSearchController implements StratfinderWindow.Host {
     @Override
     public void setDeepMinutes(int minutes) {
         deepMinutes = Math.max(MIN_DEEP_MINUTES, Math.min(MAX_DEEP_MINUTES, minutes));
+        settings.stratfinderDeepMinutes = deepMinutes;
+        saveSettings.run();
+    }
+
+    @Override
+    public int searchMinutes() {
+        return searchMinutes;
+    }
+
+    @Override
+    public void setSearchMinutes(int minutes) {
+        searchMinutes = Math.max(MIN_SEARCH_MINUTES, Math.min(MAX_SEARCH_MINUTES, minutes));
+        settings.stratfinderSearchMinutes = searchMinutes;
+        saveSettings.run();
+    }
+
+    @Override
+    public int poolCap() {
+        return poolCap;
+    }
+
+    @Override
+    public void setPoolCap(int cap) {
+        poolCap = Math.max(MIN_POOL_CAP, Math.min(MAX_POOL_CAP, cap));
+        settings.stratfinderPoolCap = poolCap;
+        saveSettings.run();
+    }
+
+    @Override
+    public int workerThreads() {
+        return workerThreads;
+    }
+
+    @Override
+    public void setWorkerThreads(int threads) {
+        workerThreads = Math.max(MIN_THREADS, Math.min(MAX_THREADS, threads));
+        settings.stratfinderThreads = workerThreads;
+        saveSettings.run();
+    }
+
+    @Override
+    public int gpuBatchK() {
+        return gpuBatchK;
+    }
+
+    @Override
+    public void setGpuBatchK(int batchK) {
+        gpuBatchK = Math.max(MIN_GPU_BATCH_K, Math.min(MAX_GPU_BATCH_K, batchK));
+        settings.stratfinderGpuBatchK = gpuBatchK;
+        saveSettings.run();
     }
 
     @Override
@@ -270,7 +338,7 @@ public final class NoTurnSearchController implements StratfinderWindow.Host {
         warmupCancel.set(true);
         beginRun(Phase.SEARCH, "starting");
         SolverGraph graph = BuiltinGraphs.optimize(6);
-        StructurePoolDriver.Config poolCfg = poolConfig(playable);
+        StructurePoolDriver.Config poolCfg = poolConfig(playable, settings);
         StructurePoolDriver driver = new StructurePoolDriver(model, poolCfg, cancel, new StructurePoolDriver.Progress() {
             @Override
             public void update(String s, double f) {
@@ -312,6 +380,10 @@ public final class NoTurnSearchController implements StratfinderWindow.Host {
     }
 
     static StructurePoolDriver.Config poolConfig(boolean playable) {
+        return poolConfig(playable, new Settings());
+    }
+
+    static StructurePoolDriver.Config poolConfig(boolean playable, Settings settings) {
         StructurePoolDriver.Config poolCfg = new StructurePoolDriver.Config();
         poolCfg.allowJa = true;
         poolCfg.jaAllPass = true;
@@ -323,7 +395,16 @@ public final class NoTurnSearchController implements StratfinderWindow.Host {
         poolCfg.extraCertifyNanos = 45_000_000_000L;
         poolCfg.playable = playable;
         poolCfg.sharedExplore = true;
+        int searchMinutes = clamp(settings.stratfinderSearchMinutes, MIN_SEARCH_MINUTES, MAX_SEARCH_MINUTES);
+        poolCfg.totalBudgetNanos = searchMinutes * 60_000_000_000L;
+        poolCfg.poolCap = clamp(settings.stratfinderPoolCap, MIN_POOL_CAP, MAX_POOL_CAP);
+        poolCfg.threads = clamp(settings.stratfinderThreads, MIN_THREADS, MAX_THREADS);
+        poolCfg.gpuBatchSize = clamp(settings.stratfinderGpuBatchK, MIN_GPU_BATCH_K, MAX_GPU_BATCH_K) * 1024;
         return poolCfg;
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     @Override

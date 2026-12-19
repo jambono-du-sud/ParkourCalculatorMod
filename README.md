@@ -57,7 +57,7 @@ Every jar ships the same core: the input table, the simulation, the angle solver
 - **Live status**: the HUD shows solve progress and outcome while the UI is closed.
 
 ### Stratfinder
-- **No-turn strats**: a cold search over key schedules for byte-exact strats with one settable facing across the run-up and a single turn. Mark the no-turn ticks with dF = 0, set landing constraints, jump rows and a free-start box, and strats appear while the search runs.
+- **No-turn strats**: a cold search over key schedules for byte-exact strats with one settable facing across the run-up and a single turn. Mark the no-turn ticks with dF = 0, set landing constraints, jump rows and a free-start box, and strats appear while the search runs. OpenCL GPU screening is enabled by default for new settings, with CPU fallback and byte-exact CPU certification. Search capacity controls include up to 2 hours of ordinary search, a larger retained candidate pool, worker count, GPU batch size and up to 24 hours of deep search.
 - **Rankings**: sort by easiest (fewest input changes) or furthest (largest landing offset), optimize every strat for a time budget, and optionally solve human-friendly yaws that aim for clearance.
 - **Early development**: this is a first version. It handles pure no-turns and single jump-angle strats on one jump with a free start and does not find complex strats yet (multi-jump routes, several turns, momentum chains).
 
@@ -134,7 +134,7 @@ Click and drag the first box in the world. Hold Shift to move the whole path rig
 
 ## Installation
 
-Releases ship one jar per row of the table above, on [Modrinth](https://modrinth.com/mod/parkourcalculator) and on the [GitHub releases page](https://github.com/Leg0shii/ParkourCalculatorMod/releases/latest). `<version>` is the release tag without the `v` prefix (e.g. `1.12.0`).
+GitHub Actions builds and publishes the Fabric jars only to [Modrinth](https://modrinth.com/mod/parkourcalculator) and [GitHub Releases](https://github.com/jambono-du-sud/ParkourCalculatorMod/releases). The supported Forge jars remain listed below but are not produced by the GitHub release workflow. `<version>` is the release tag without the `v` prefix.
 
 ### Fabric (latest Minecraft, currently 26.3)
 

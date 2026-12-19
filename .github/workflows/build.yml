@@ -1,4 +1,4 @@
-# Builds the loader jars and runs the core test suite on every push to main/dev
+# Builds the Fabric jars and runs the core test suite on every push to main/dev
 # and every pull request. The core suite is split into named shards by topic
 # (core/build.gradle testGroups), a big topic into balanced numbered parts, that
 # run as parallel jobs (testShardPlan prints them), so the wall-clock time is the
@@ -46,15 +46,14 @@ jobs:
           key: mc-${{ runner.os }}-${{ hashFiles('loader-*/build.gradle', 'loader-*/stonecutter.gradle', 'loader-*/gradle.properties', 'loader-*/versions/*/gradle.properties', 'gradle.properties', 'settings.gradle') }}
           restore-keys: |
             mc-${{ runner.os }}-
-      - name: build loaders
-        run: ./gradlew chiseledBuild -x :core:test -x tableStyleCheck -Dorg.gradle.java.home="$JAVA_HOME"
+      - name: build Fabric loaders
+        run: ./gradlew :loader-fabric:chiseledBuild -x :core:test -x tableStyleCheck -Dorg.gradle.java.home="$JAVA_HOME"
       - name: capture build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Artifacts
           path: |
             loader-fabric/versions/*/build/libs/*.jar
-            loader-forge/versions/*/build/libs/*.jar
 
   core-tests:
     runs-on: ubuntu-24.04

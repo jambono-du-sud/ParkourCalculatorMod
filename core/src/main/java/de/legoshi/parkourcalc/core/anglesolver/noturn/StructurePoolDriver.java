@@ -57,6 +57,7 @@ public final class StructurePoolDriver {
         public long searchBudgetNanos = 2_000_000_000L;
         public long nearSearchBudgetNanos = 500_000_000L;
         public long totalBudgetNanos = 240_000_000_000L;
+        public int gpuBatchSize = Integer.getInteger("pkc.pool.gpuBatch", 65536);
         public int turnCombo = NoTurnKeys.WA;
         public boolean allowJa = false;
         public boolean jaAllPass = false;
@@ -191,7 +192,7 @@ public final class StructurePoolDriver {
     double witnessLoZ;
     double witnessHiZ;
 
-    private static final int GPU_BATCH = Integer.getInteger("pkc.pool.gpuBatch", 65536);
+    private int gpuBatchCapacity;
     private PoolScreenTables gpuTables;
     private SchedulePoolScreen gpu;
     private boolean gpuTried;
@@ -484,7 +485,10 @@ public final class StructurePoolDriver {
             gpu = PoolScreenAccelerator.tryOpen(gpuTables);
             if (gpu != null) {
                 gpuUsed = true;
-                gpuBatch = new byte[GPU_BATCH * n];
+                gpuBatchCapacity = Math.max(1, cfg.gpuBatchSize);
+                gpuBatchCapacity = (int) Math.min(gpuBatchCapacity,
+                        Math.max(1L, (64L * 1024L * 1024L) / Math.max(1, n)));
+                gpuBatch = new byte[gpuBatchCapacity * n];
             }
         }
         return gpu != null;
@@ -498,7 +502,7 @@ public final class StructurePoolDriver {
         int o = gpuBatchCount * n;
         for (int t = 0; t < n; t++) gpuBatch[o + t] = (byte) combos[t];
         gpuBatchCount++;
-        if (gpuBatchCount >= GPU_BATCH) flushGpu();
+        if (gpuBatchCount >= gpuBatchCapacity) flushGpu();
     }
 
     void flushGpu() {
