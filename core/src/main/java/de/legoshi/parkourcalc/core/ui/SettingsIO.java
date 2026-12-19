@@ -6,6 +6,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.annotations.SerializedName;
+import de.legoshi.parkourcalc.core.PathfinderSearchProfile;
 import de.legoshi.parkourcalc.core.io.AtomicFiles;
 
 import java.io.IOException;
@@ -55,6 +56,7 @@ public final class SettingsIO {
         clampArrowMode(settings);
         clampReplayStartDelay(settings);
         clampStratfinder(settings);
+        clampPathfinder(settings);
         normalizeTickInfoStats(settings);
     }
 
@@ -128,6 +130,13 @@ public final class SettingsIO {
                 Settings.STRATFINDER_MIN_THREADS, Settings.STRATFINDER_MAX_THREADS);
         settings.stratfinderGpuBatchK = clamp(settings.stratfinderGpuBatchK,
                 Settings.STRATFINDER_MIN_GPU_BATCH_K, Settings.STRATFINDER_MAX_GPU_BATCH_K);
+    }
+
+    private static void clampPathfinder(Settings settings) {
+        settings.pathfinderSearchProfile =
+                PathfinderSearchProfile.fromSettingId(settings.pathfinderSearchProfile).settingId();
+        settings.pathfinderTimeBudgetSeconds = clamp(settings.pathfinderTimeBudgetSeconds,
+                PathfinderSearchProfile.MIN_BUDGET_SECONDS, PathfinderSearchProfile.MAX_BUDGET_SECONDS);
     }
 
     private static int clamp(int value, int min, int max) {

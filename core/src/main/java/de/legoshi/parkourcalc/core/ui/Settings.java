@@ -1,5 +1,7 @@
 package de.legoshi.parkourcalc.core.ui;
 
+import de.legoshi.parkourcalc.core.PathfinderSearchProfile;
+
 public final class Settings {
 
     public static final int STRATFINDER_MIN_SEARCH_MINUTES = 1;
@@ -260,9 +262,9 @@ public final class Settings {
     public boolean viewPerf = DEFAULT_VIEW_PERF_INFO;
     public boolean viewAngleSolver = DEFAULT_VIEW_ANGLE_SOLVER;
     public boolean viewPathfinder = false;
-    public boolean pathfinderGpu = false;
-    public boolean pathfinderUnlimitedBudget = true;
-    public int pathfinderTimeBudgetSeconds = 30;
+    public int pathfinderSearchProfile = PathfinderSearchProfile.BALANCED.settingId();
+    public boolean pathfinderGpu = true;
+    public int pathfinderTimeBudgetSeconds = PathfinderSearchProfile.BALANCED.defaultBudgetSeconds();
     public boolean viewVelocityMap = DEFAULT_VIEW_VELOCITY_MAP;
     public boolean viewTurnProfile = DEFAULT_VIEW_TURN_PROFILE;
     public boolean viewSenseFinder = DEFAULT_VIEW_SENSE_FINDER;
@@ -413,9 +415,9 @@ public final class Settings {
         viewPerf = DEFAULT_VIEW_PERF_INFO;
         viewAngleSolver = DEFAULT_VIEW_ANGLE_SOLVER;
         viewPathfinder = false;
-        pathfinderGpu = false;
-        pathfinderUnlimitedBudget = true;
-        pathfinderTimeBudgetSeconds = 30;
+        pathfinderSearchProfile = PathfinderSearchProfile.BALANCED.settingId();
+        pathfinderGpu = true;
+        pathfinderTimeBudgetSeconds = PathfinderSearchProfile.BALANCED.defaultBudgetSeconds();
         viewVelocityMap = DEFAULT_VIEW_VELOCITY_MAP;
         viewTurnProfile = DEFAULT_VIEW_TURN_PROFILE;
         viewSenseFinder = DEFAULT_VIEW_SENSE_FINDER;

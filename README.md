@@ -61,6 +61,11 @@ Every jar ships the same core: the input table, the simulation, the angle solver
 - **Rankings**: sort by easiest (fewest input changes) or furthest (largest landing offset), optimize every strat for a time budget, and optionally solve human-friendly yaws that aim for clearance.
 - **Early development**: this is a first version. It handles pure no-turns and single jump-angle strats on one jump with a free start and does not find complex strats yet (multi-jump routes, several turns, momentum chains).
 
+### Pathfinder
+- Open it from **View > Pathfinder**, capture the start and target blocks with the crosshair, choose a start tick and deadline, then select **Search**. It finds an early landing and writes the generated movement keys and locked yaw/pitch into the TAS.
+- Search profiles range from **Quick** (beam 16, up to 512 candidates per tick layer, 15-second default) through **Balanced** (64 / 4,096 / 60 seconds) and **Deep** (128 / 8,192 / 10 minutes) to **Maximum** (256 / 16,384 / 24 hours). The budget is adjustable from 1 second to 24 hours; the selected end tick bounds route depth.
+- Optional OpenCL GPU ranking accelerates candidate scoring when a supported device is available. Minecraft physics simulation remains authoritative on the CPU, and ranking falls back to CPU if OpenCL is unavailable or fails. The search is heuristic and can miss valid routes; click and teleport keyframes in the selected interval are unsupported.
+
 ### Velocity map
 - Sweep launch velocities against a jump and see which ones land it, as a 2D heatmap or an orbitable 3D surface. Apply a cell to the start state with one click.
 

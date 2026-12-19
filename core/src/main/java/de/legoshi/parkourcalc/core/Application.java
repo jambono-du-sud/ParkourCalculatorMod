@@ -358,8 +358,9 @@ public final class Application {
             }
 
             @Override
-            public void start(int firstTick, int lastTick, boolean unlimited, int budgetSeconds, boolean gpu) {
-                pathfinder.start(firstTick, lastTick, unlimited, budgetSeconds, gpu);
+            public void start(int firstTick, int lastTick, PathfinderSearchProfile profile,
+                              int budgetSeconds, boolean gpu) {
+                pathfinder.start(firstTick, lastTick, profile, budgetSeconds, gpu);
             }
 
             @Override

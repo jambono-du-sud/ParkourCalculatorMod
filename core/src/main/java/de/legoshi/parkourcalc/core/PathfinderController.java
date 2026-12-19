@@ -20,7 +20,6 @@ import java.util.function.IntConsumer;
 
 public final class PathfinderController {
 
-    private static final int BEAM_WIDTH = 64;
     private static final int EXPANSIONS_PER_FRAME = 96;
     private static final double SOURCE_Y_TOLERANCE = 0.12;
     private static final double LANDING_Y_TOLERANCE = 0.075;
@@ -39,13 +38,17 @@ public final class PathfinderController {
     private final int[] targetBlock = {-1, -1, -1};
     private List<Node> beam = Collections.emptyList();
     private final List<Node> nextLayer = new ArrayList<>();
+    private int beamWidth = PathfinderSearchProfile.BALANCED.beamWidth();
+    private int maxCandidatesPerLayer = PathfinderSearchProfile.BALANCED.maxCandidatesPerLayer();
+    private int beamCursor;
+    private int finishedParents;
+    private int candidateLimitLayers;
     private Checkpoint originalState;
     private int startRow;
     private int deadlineRow;
     private int depth;
     private long startedAt;
     private long budgetNanos;
-    private boolean unlimited;
     private boolean busy;
     private PathfinderAccelerator.Scorer scorer;
     private AABB sourceSurface;
@@ -105,9 +108,13 @@ public final class PathfinderController {
         return block[0] + ", " + block[1] + ", " + block[2];
     }
 
-    public void start(int firstTick, int lastTick, boolean unlimitedBudget, int budgetSeconds,
+    public void start(int firstTick, int lastTick, PathfinderSearchProfile profile, int budgetSeconds,
                       boolean useGpu) {
         if (busy) return;
+        if (profile == null) {
+            status = "Choose a Pathfinder search profile before starting.";
+            return;
+        }
         if (!mc.isReady()) {
             status = "Load into a world before starting Pathfinder.";
             return;
@@ -168,19 +175,23 @@ public final class PathfinderController {
         }
 
         originalState = initialState.liveCheckpoint;
-        List<Vec3dCore> initialPositions = new ArrayList<>();
-        initialPositions.add(initialPosition);
-        Node initial = new Node(source, new ArrayList<InputRow>(), initialPositions, initialPosition,
+        Node initial = new Node(source, null, null, initialPosition,
                 initialState.velocity, initialState.onGround, initialState.sprinting,
                 initialState.sneaking, initialState.yaw);
         beam = Collections.singletonList(initial);
         nextLayer.clear();
+        beamWidth = profile.beamWidth();
+        maxCandidatesPerLayer = profile.maxCandidatesPerLayer();
+        beamCursor = 0;
+        finishedParents = 0;
+        candidateLimitLayers = 0;
         depth = 0;
         expanded = 0;
         bestLanding = null;
         bestRowCount = Math.max(1, lastTick - firstTick + 1);
-        unlimited = unlimitedBudget;
-        budgetNanos = Math.max(1, budgetSeconds) * 1_000_000_000L;
+        int boundedBudgetSeconds = Math.max(PathfinderSearchProfile.MIN_BUDGET_SECONDS,
+                Math.min(PathfinderSearchProfile.MAX_BUDGET_SECONDS, budgetSeconds));
+        budgetNanos = boundedBudgetSeconds * 1_000_000_000L;
         startedAt = System.nanoTime();
         scorer = useGpu ? PathfinderAccelerator.open() : null;
         acceleratorWarning = useGpu && scorer == null ? PathfinderAccelerator.status() : null;
@@ -188,7 +199,8 @@ public final class PathfinderController {
         stage = "Preparing search";
         status = useGpu && scorer == null
                 ? PathfinderAccelerator.status()
-                : "Full-physics search running; candidate ranking is "
+                : "Full-physics " + profile.label().toLowerCase(java.util.Locale.ROOT)
+                        + " search running; candidate ranking is "
                         + (scorer == null ? "on CPU." : PathfinderAccelerator.status() + ".");
     }
 
@@ -224,7 +236,7 @@ public final class PathfinderController {
 
     public void tick() {
         if (!busy) return;
-        if (!unlimited && System.nanoTime() - startedAt >= budgetNanos) {
+        if (System.nanoTime() - startedAt >= budgetNanos) {
             finishFailure("Time budget expired before a landing was found.");
             return;
         }
@@ -241,16 +253,22 @@ public final class PathfinderController {
                 return;
             }
             stage = "Tick " + (startRow + depth + 1) + " / " + (deadlineRow + 1)
-                    + " — expanded " + expanded + " candidates";
+                    + " - expanded " + expanded + " candidates, retained "
+                    + nextLayer.size() + " / " + maxCandidatesPerLayer;
 
-            Node parent = beam.get(0);
+            Node parent = beam.get(beamCursor);
+            if (parent.layerComplete) {
+                beamCursor = (beamCursor + 1) % beam.size();
+                continue;
+            }
             if (parent.actions == null) parent.actions = actionsFor(parent);
             List<Action> actions = parent.actions;
             int actionIndex = parent.nextAction++;
             if (actionIndex >= actions.size()) {
-                parent.nextAction = 0;
-                beam = beam.subList(1, beam.size());
-                if (beam.isEmpty()) finishLayer();
+                parent.layerComplete = true;
+                finishedParents++;
+                beamCursor = (beamCursor + 1) % beam.size();
+                if (finishedParents >= beam.size()) finishLayer();
                 continue;
             }
             try {
@@ -262,7 +280,12 @@ public final class PathfinderController {
             }
             expanded++;
             work++;
-            if (beam.isEmpty() && busy) finishLayer();
+            beamCursor = (beamCursor + 1) % beam.size();
+            if (nextLayer.size() >= maxCandidatesPerLayer) {
+                candidateLimitLayers++;
+                stage = "Candidate cap reached at tick " + (startRow + depth + 1);
+                finishLayer();
+            }
         }
     }
 
@@ -281,8 +304,7 @@ public final class PathfinderController {
             simulator.takeServerSimEvents();
 
             Vec3dCore position = simulator.getCurrentPosition();
-            return new Node(simulator.saveCheckpoint(), append(parent.sequence, row),
-                    appendPosition(parent.positions, position), position, simulator.getCurrentVelocity(),
+            return new Node(simulator.saveCheckpoint(), parent, row, position, simulator.getCurrentVelocity(),
                     simulator.isCurrentOnGround(), simulator.isCurrentSprinting(), simulator.isCurrentSneaking(),
                     simulator.getCurrentYaw());
         });
@@ -293,20 +315,6 @@ public final class PathfinderController {
     }
 
     private Node bestLanding;
-
-    private static List<InputRow> append(List<InputRow> source, InputRow row) {
-        List<InputRow> result = new ArrayList<>(source.size() + 1);
-        result.addAll(source);
-        result.add(row);
-        return result;
-    }
-
-    private static List<Vec3dCore> appendPosition(List<Vec3dCore> source, Vec3dCore position) {
-        List<Vec3dCore> result = new ArrayList<>(source.size() + 1);
-        result.addAll(source);
-        result.add(position);
-        return result;
-    }
 
     private InputRow createInput(Action action, int rowIndex) {
         InputRow row = inputData.get(rowIndex).copy();
@@ -440,7 +448,7 @@ public final class PathfinderController {
         for (Node node : ranked) {
             String bucket = diversityBucket(node);
             int count = bucketCounts.containsKey(bucket) ? bucketCounts.get(bucket) : 0;
-            if (count < 2 && nextLayer.size() < BEAM_WIDTH) {
+            if (count < 2 && nextLayer.size() < beamWidth) {
                 nextLayer.add(node);
                 bucketCounts.put(bucket, count + 1);
             } else {
@@ -448,11 +456,13 @@ public final class PathfinderController {
             }
         }
         for (Node node : deferred) {
-            if (nextLayer.size() >= BEAM_WIDTH) break;
+            if (nextLayer.size() >= beamWidth) break;
             nextLayer.add(node);
         }
         beam = new ArrayList<>(nextLayer);
         nextLayer.clear();
+        beamCursor = 0;
+        finishedParents = 0;
         if (beam.isEmpty()) return;
         for (Node node : beam) node.nextAction = 0;
         for (Node node : beam) node.actions = null;
@@ -510,10 +520,11 @@ public final class PathfinderController {
 
     private void finishFound(Node result) {
         restoreOriginal();
-        float[] pitches = optimizePitches(result);
-        for (int i = 0; i < result.sequence.size(); i++) {
+        SearchPath path = reconstructPath(result);
+        float[] pitches = optimizePitches(path.sequence, path.positions);
+        for (int i = 0; i < path.sequence.size(); i++) {
             InputRow destination = inputData.get(startRow + i);
-            InputRow generated = result.sequence.get(i);
+            InputRow generated = path.sequence.get(i);
             for (InputRow.Key key : new InputRow.Key[]{InputRow.Key.W, InputRow.Key.A, InputRow.Key.S,
                     InputRow.Key.D, InputRow.Key.SPRINT, InputRow.Key.SNEAK, InputRow.Key.JUMP}) {
                 destination.setKeyActive(key, generated.isKeyActive(key));
@@ -530,19 +541,32 @@ public final class PathfinderController {
         nextLayer.clear();
         originalState = null;
         onInputsChanged.accept(startRow);
-        status = withAcceleratorWarning(String.format(java.util.Locale.ROOT,
-                "Landing found in %d tick(s); inputs and angles written to the TAS.", result.sequence.size()));
+        status = withAcceleratorWarning(withCandidateLimit(String.format(java.util.Locale.ROOT,
+                "Landing found in %d tick(s); inputs and angles written to the TAS.", path.sequence.size())));
     }
 
-    private float[] optimizePitches(Node result) {
-        int ticks = result.sequence.size();
+    private static SearchPath reconstructPath(Node result) {
+        List<Node> reversed = new ArrayList<>();
+        for (Node node = result; node != null; node = node.parent) reversed.add(node);
+        Collections.reverse(reversed);
+        List<InputRow> sequence = new ArrayList<>(Math.max(0, reversed.size() - 1));
+        List<Vec3dCore> positions = new ArrayList<>(reversed.size());
+        for (Node node : reversed) {
+            positions.add(node.position);
+            if (node.input != null) sequence.add(node.input);
+        }
+        return new SearchPath(sequence, positions);
+    }
+
+    private float[] optimizePitches(List<InputRow> sequence, List<Vec3dCore> positions) {
+        int ticks = sequence.size();
         float[][] candidates = new float[ticks][7];
         double[][] costs = new double[ticks][7];
         int[][] previous = new int[ticks][7];
         float[] offsets = {-20f, -10f, -5f, 0f, 5f, 10f, 20f};
         for (int tick = 0; tick < ticks; tick++) {
-            InputRow row = result.sequence.get(tick);
-            Vec3dCore position = result.positions.get(tick + 1);
+            InputRow row = sequence.get(tick);
+            Vec3dCore position = positions.get(tick + 1);
             double dx = targetBlock[0] + 0.5 - position.x;
             double dz = targetBlock[2] + 0.5 - position.z;
             double dy = targetSurface.max.y + 0.5
@@ -611,7 +635,7 @@ public final class PathfinderController {
         closeScorer();
         busy = false;
         stage = "";
-        status = withAcceleratorWarning(message);
+        status = withAcceleratorWarning(withCandidateLimit(message));
         beam = Collections.emptyList();
         nextLayer.clear();
         originalState = null;
@@ -622,6 +646,11 @@ public final class PathfinderController {
 
     private String withAcceleratorWarning(String message) {
         return acceleratorWarning == null ? message : message + " " + acceleratorWarning + ".";
+    }
+
+    private String withCandidateLimit(String message) {
+        return candidateLimitLayers == 0 ? message
+                : message + " Candidate cap reached on " + candidateLimitLayers + " tick layer(s).";
     }
 
     private void closeScorer() {
@@ -655,8 +684,8 @@ public final class PathfinderController {
 
     private static final class Node {
         final Checkpoint checkpoint;
-        final List<InputRow> sequence;
-        final List<Vec3dCore> positions;
+        final Node parent;
+        final InputRow input;
         final Vec3dCore position;
         final Vec3dCore velocity;
         final boolean onGround;
@@ -665,15 +694,15 @@ public final class PathfinderController {
         final float yaw;
         float score;
         boolean landing;
+        boolean layerComplete;
         int nextAction;
         List<Action> actions;
 
-        Node(Checkpoint checkpoint, List<InputRow> sequence, List<Vec3dCore> positions,
-             Vec3dCore position, Vec3dCore velocity,
+        Node(Checkpoint checkpoint, Node parent, InputRow input, Vec3dCore position, Vec3dCore velocity,
              boolean onGround, boolean sprinting, boolean sneaking, float yaw) {
             this.checkpoint = checkpoint;
-            this.sequence = sequence;
-            this.positions = positions;
+            this.parent = parent;
+            this.input = input;
             this.position = position;
             this.velocity = velocity;
             this.onGround = onGround;
@@ -682,25 +711,15 @@ public final class PathfinderController {
             this.yaw = yaw;
         }
 
-        private static final class InitialState {
-            final Checkpoint liveCheckpoint;
-            final Vec3dCore position;
-            final Vec3dCore velocity;
-            final boolean onGround;
-            final boolean sprinting;
-            final boolean sneaking;
-            final float yaw;
+    }
 
-            InitialState(Checkpoint liveCheckpoint, Vec3dCore position, Vec3dCore velocity,
-                         boolean onGround, boolean sprinting, boolean sneaking, float yaw) {
-                this.liveCheckpoint = liveCheckpoint;
-                this.position = position;
-                this.velocity = velocity;
-                this.onGround = onGround;
-                this.sprinting = sprinting;
-                this.sneaking = sneaking;
-                this.yaw = yaw;
-            }
+    private static final class SearchPath {
+        final List<InputRow> sequence;
+        final List<Vec3dCore> positions;
+
+        SearchPath(List<InputRow> sequence, List<Vec3dCore> positions) {
+            this.sequence = sequence;
+            this.positions = positions;
         }
     }
 

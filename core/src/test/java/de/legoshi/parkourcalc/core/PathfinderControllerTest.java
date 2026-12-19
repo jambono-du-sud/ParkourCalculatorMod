@@ -38,7 +38,7 @@ public class PathfinderControllerTest {
         mc.hit = new BlockHit(1, 0, 0, de.legoshi.parkourcalc.core.sim.Face.POS_Y, new Vec3dCore(1.5, 1, 0.5));
         assertTrue(controller.captureTargetBlock());
 
-        controller.start(1, 1, true, 1, false);
+        controller.start(1, 1, PathfinderSearchProfile.BALANCED, 1, false);
         assertTrue(controller.isBusy());
         for (int i = 0; i < 10 && controller.isBusy(); i++) controller.tick();
 
@@ -74,13 +74,71 @@ public class PathfinderControllerTest {
         mc.hit = new BlockHit(10, 0, 0, de.legoshi.parkourcalc.core.sim.Face.POS_Y, new Vec3dCore(10.5, 1, 0.5));
         assertTrue(controller.captureTargetBlock());
 
-        controller.start(1, 1, true, 1, false);
+        controller.start(1, 1, PathfinderSearchProfile.BALANCED, 1, false);
         for (int i = 0; i < 10 && controller.isBusy(); i++) controller.tick();
 
         assertFalse(controller.isBusy());
         assertTrue(controller.status(), controller.status().contains("No landing"));
         assertNull(input.get(0).getYaw());
         assertEquals(0.5, simulator.getCurrentPosition().x, 0.0);
+    }
+
+    @Test
+    public void fallsBackToCpuRankingWhenGpuScorerFails() {
+        final int[] scoreCalls = {0};
+        final boolean[] scorerClosed = {false};
+        PathfinderAccelerator.register(new PathfinderAccelerator.Factory() {
+            @Override
+            public PathfinderAccelerator.Scorer open() {
+                return new PathfinderAccelerator.Scorer() {
+                    @Override
+                    public void score(float[] features, float[] scores) {
+                        scoreCalls[0]++;
+                        throw new IllegalStateException("test GPU failure");
+                    }
+
+                    @Override
+                    public void close() {
+                        scorerClosed[0] = true;
+                    }
+                };
+            }
+
+            @Override
+            public String describe() {
+                return "test GPU scorer";
+            }
+        });
+
+        PathfinderController controller = null;
+        try {
+            TestSimulator simulator = new TestSimulator();
+            TestMinecraftAccess mc = new TestMinecraftAccess();
+            InputData input = new InputData();
+            input.addRows(0, 1);
+            SimulationRunner runner = new SimulationRunner(simulator);
+            runner.simulate(input);
+
+            controller = new PathfinderController(simulator, runner, input, mc, tick -> {});
+            mc.hit = new BlockHit(0, 0, 0, de.legoshi.parkourcalc.core.sim.Face.POS_Y,
+                    new Vec3dCore(0.5, 1, 0.5));
+            assertTrue(controller.captureStartBlock());
+            mc.hit = new BlockHit(10, 0, 0, de.legoshi.parkourcalc.core.sim.Face.POS_Y,
+                    new Vec3dCore(10.5, 1, 0.5));
+            assertTrue(controller.captureTargetBlock());
+
+            controller.start(1, 1, PathfinderSearchProfile.BALANCED, 1, true);
+            for (int i = 0; i < 10 && controller.isBusy(); i++) controller.tick();
+
+            assertFalse(controller.isBusy());
+            assertTrue(scoreCalls[0] > 0);
+            assertTrue(scorerClosed[0]);
+            assertTrue(controller.status(), controller.status().contains("ranking on CPU"));
+            assertTrue(controller.status(), controller.status().contains("test GPU failure"));
+        } finally {
+            if (controller != null && controller.isBusy()) controller.cancel();
+            PathfinderAccelerator.register(null);
+        }
     }
 
     @Test
@@ -98,7 +156,7 @@ public class PathfinderControllerTest {
         mc.hit = new BlockHit(2, 0, 0, de.legoshi.parkourcalc.core.sim.Face.POS_Y, new Vec3dCore(2.5, 1, 0.5));
         assertTrue(controller.captureTargetBlock());
 
-        controller.start(1, 16, true, 1, false);
+        controller.start(1, 16, PathfinderSearchProfile.BALANCED, 1, false);
         for (int i = 0; i < 5000 && controller.isBusy(); i++) controller.tick();
 
         assertFalse("The search did not finish within the test budget.", controller.isBusy());
