@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public final class WorldJournal {
 
@@ -31,49 +32,68 @@ public final class WorldJournal {
     private record PendingWrite(BlockPos pos, BlockState before) {
     }
 
-    private static WorldJournal active;
+    private static final List<WorldJournal> active = new CopyOnWriteArrayList<>();
 
     private final ServerLevel level;
     private final List<Entry> entries = new ArrayList<>();
     private final Map<BlockPos, BlockState> clientView = new HashMap<>();
     private final ArrayDeque<PendingWrite> pendingWrites = new ArrayDeque<>();
-    private boolean recording;
-    private int currentTick;
+    private volatile boolean recording;
+    private volatile boolean suppressing;
+    private volatile int currentTick;
 
     public WorldJournal(ServerLevel level) {
         this.level = level;
     }
 
     public static boolean isSuppressing(Level level) {
-        return active != null && active.level == level;
+        for (WorldJournal journal : active) {
+            if (journal.level == level && journal.suppressing) return true;
+        }
+        return false;
     }
 
     public static void onSetBlockHead(Level level, BlockPos pos) {
-        if (active == null || active.level != level || !active.recording) return;
-        active.pendingWrites.push(new PendingWrite(pos.immutable(), level.getBlockState(pos)));
+        for (WorldJournal journal : active) {
+            if (journal.level == level && journal.recording) {
+                journal.pendingWrites.push(new PendingWrite(pos.immutable(), level.getBlockState(pos)));
+            }
+        }
     }
 
     public static void onSetBlockReturn(Level level, boolean changed) {
-        if (active == null || active.level != level || !active.recording) return;
-        PendingWrite write = active.pendingWrites.poll();
-        if (write == null) return;
-        BlockState current = level.getBlockState(write.pos());
-        if (!changed || current == write.before()) return;
-        active.entries.add(new Entry(active.currentTick, write.pos(), write.before(), current));
-        active.clientView.putIfAbsent(write.pos(), write.before());
+        for (WorldJournal journal : active) {
+            if (journal.level != level || !journal.recording) continue;
+            PendingWrite write = journal.pendingWrites.poll();
+            if (write == null) continue;
+            BlockState current = level.getBlockState(write.pos());
+            if (!changed || current == write.before()) continue;
+            journal.entries.add(new Entry(journal.currentTick, write.pos(), write.before(), current));
+            journal.clientView.putIfAbsent(write.pos(), write.before());
+        }
     }
 
     public void beginWindow(int tick, boolean record) {
-        active = this;
+        beginWindow(tick, record, true);
+    }
+
+    public void beginWindow(int tick, boolean record, boolean suppressChanges) {
+        if (!active.contains(this)) active.add(this);
         currentTick = tick;
         recording = record;
+        suppressing = suppressChanges;
         pendingWrites.clear();
+    }
+
+    public void setCurrentTick(int tick) {
+        currentTick = tick;
     }
 
     public void endWindow() {
         recording = false;
+        suppressing = false;
         pendingWrites.clear();
-        active = null;
+        active.remove(this);
     }
 
     public int size() {
@@ -145,6 +165,15 @@ public final class WorldJournal {
     public void shutdown() {
         revertTo(0);
         notifyNetChanges();
+        clientView.clear();
+    }
+
+    public void shutdownAndNotifyAll() {
+        revertTo(0);
+        for (Map.Entry<BlockPos, BlockState> viewed : clientView.entrySet()) {
+            level.getChunkSource().blockChanged(viewed.getKey());
+            viewed.setValue(level.getBlockState(viewed.getKey()));
+        }
         clientView.clear();
     }
 }

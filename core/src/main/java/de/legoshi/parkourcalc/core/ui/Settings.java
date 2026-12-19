@@ -64,6 +64,8 @@ public final class Settings {
     private static final boolean DEFAULT_SHOW_HITBOX = false;
     private static final boolean DEFAULT_SHOW_FULL_HITBOX = false;
     private static final boolean DEFAULT_SHOW_SUBTICK = false;
+    private static final boolean DEFAULT_SHOW_PLAYER_KEYFRAME_GHOSTS = false;
+    private static final boolean DEFAULT_SHOW_PLAYER_PLACEMENT_OVERLAYS = true;
     private static final boolean DEFAULT_SHOW_COL_EFFECTS = false;
     private static final boolean DEFAULT_SHOW_COL_HOTBAR = false;
     private static final boolean DEFAULT_SHOW_CONSTRAINTS = true;
@@ -197,6 +199,8 @@ public final class Settings {
     public boolean showHitbox = DEFAULT_SHOW_HITBOX;
     public boolean showFullHitbox = DEFAULT_SHOW_FULL_HITBOX;
     public boolean showSubtick = DEFAULT_SHOW_SUBTICK;
+    public boolean showPlayerKeyframeGhosts = DEFAULT_SHOW_PLAYER_KEYFRAME_GHOSTS;
+    public boolean showPlayerPlacementOverlays = DEFAULT_SHOW_PLAYER_PLACEMENT_OVERLAYS;
     public boolean showColEffects = DEFAULT_SHOW_COL_EFFECTS;
     public boolean showColHotbar = DEFAULT_SHOW_COL_HOTBAR;
     public boolean showConstraints = DEFAULT_SHOW_CONSTRAINTS;
@@ -344,6 +348,8 @@ public final class Settings {
         showHitbox = DEFAULT_SHOW_HITBOX;
         showFullHitbox = DEFAULT_SHOW_FULL_HITBOX;
         showSubtick = DEFAULT_SHOW_SUBTICK;
+        showPlayerKeyframeGhosts = DEFAULT_SHOW_PLAYER_KEYFRAME_GHOSTS;
+        showPlayerPlacementOverlays = DEFAULT_SHOW_PLAYER_PLACEMENT_OVERLAYS;
         showColEffects = DEFAULT_SHOW_COL_EFFECTS;
         showColHotbar = DEFAULT_SHOW_COL_HOTBAR;
         showConstraints = DEFAULT_SHOW_CONSTRAINTS;

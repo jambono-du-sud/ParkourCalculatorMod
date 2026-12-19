@@ -15,6 +15,7 @@ import de.legoshi.parkourcalc.core.ui.BoxStyle;
 import de.legoshi.parkourcalc.core.ui.SelectionManager;
 import de.legoshi.parkourcalc.core.ui.Settings;
 import de.legoshi.parkourcalc.core.ui.YawGizmoController;
+import de.legoshi.parkourcalc.forge.sim.KeyframePlayerGhosts;
 import net.minecraft.client.Minecraft;
 //? if >=1.12
 import net.minecraft.client.renderer.BufferBuilder;
@@ -45,6 +46,7 @@ public final class ForgeWorldOverlayRenderer {
     private final Supplier<AngleSolverState> angleSolver;
     private final BlockOverrideWorld blockOverrides;
     private final ForgeCachedBoxGeometry cached = new ForgeCachedBoxGeometry();
+    private final KeyframePlayerGhosts keyframeGhosts = new KeyframePlayerGhosts();
 
     public ForgeWorldOverlayRenderer(BoxController boxController, Settings settings, SelectionManager selection,
                                        YawGizmoController yawGizmo, Supplier<AngleSolverState> angleSolver,
@@ -58,6 +60,7 @@ public final class ForgeWorldOverlayRenderer {
     }
 
     public void render(float partialTicks) {
+        keyframeGhosts.update(boxController, settings.showPlayerKeyframeGhosts);
         Entity view = Minecraft.getMinecraft().getRenderViewEntity();
         if (view == null) return;
 
@@ -150,9 +153,11 @@ public final class ForgeWorldOverlayRenderer {
             tess.draw();
         }
 
-        if (settings.showHitDistanceLines && settings.hitDistanceSelectedOnly) {
+        if ((settings.showHitDistanceLines && settings.hitDistanceSelectedOnly)
+                || settings.showPlayerKeyframeGhosts) {
             Set<Integer> selected = selection.getSelectedBoxes();
-            if (!selected.isEmpty()) {
+            if ((settings.showHitDistanceLines && settings.hitDistanceSelectedOnly && !selected.isEmpty())
+                    || settings.showPlayerKeyframeGhosts) {
                 Tessellator tess = Tessellator.getInstance();
                 //? if >=1.12 {
                 BufferBuilder buf = tess.getBuffer();
@@ -161,11 +166,17 @@ public final class ForgeWorldOverlayRenderer {
                 *///?}
                 buf.begin(GL11.GL_LINES, DefaultVertexFormats.POSITION_COLOR);
                 ForgeBoxRenderer linesRenderer = new ForgeBoxRenderer(buf, camX, camY, camZ, BoxRenderer.Mode.LINES);
-                ReachProbe probe = PathRenderPlan.reachProbe();
-                int miss = BoxStyle.hitDistanceMissArgb(settings);
-                int hit = BoxStyle.hitDistanceHitArgb(settings);
-                for (int i : selected) {
-                    boxController.renderHitDistanceLineAt(linesRenderer, probe, i, miss, hit);
+                if (settings.showHitDistanceLines && settings.hitDistanceSelectedOnly) {
+                    ReachProbe probe = PathRenderPlan.reachProbe();
+                    int miss = BoxStyle.hitDistanceMissArgb(settings);
+                    int hit = BoxStyle.hitDistanceHitArgb(settings);
+                    for (int i : selected) {
+                        boxController.renderHitDistanceLineAt(linesRenderer, probe, i, miss, hit);
+                    }
+                }
+                if (settings.showPlayerKeyframeGhosts) {
+                    boxController.renderPlayerKeyframeOverlay(linesRenderer, BoxStyle.hitboxLineArgb(settings, false),
+                            BoxStyle.yawArrowArgb(settings));
                 }
                 tess.draw();
             }

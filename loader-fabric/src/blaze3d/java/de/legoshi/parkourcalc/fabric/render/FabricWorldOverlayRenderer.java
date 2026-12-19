@@ -15,6 +15,7 @@ import de.legoshi.parkourcalc.core.ui.BoxStyle;
 import de.legoshi.parkourcalc.core.ui.SelectionManager;
 import de.legoshi.parkourcalc.core.ui.Settings;
 import de.legoshi.parkourcalc.core.ui.YawGizmoController;
+import de.legoshi.parkourcalc.fabric.sim.KeyframePlayerGhosts;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -38,6 +39,7 @@ public final class FabricWorldOverlayRenderer {
     private final Supplier<AngleSolverState> angleSolver;
     private final BlockOverrideWorld blockOverrides;
     private final CachedBoxGeometry cached = new CachedBoxGeometry();
+    private final KeyframePlayerGhosts keyframeGhosts = new KeyframePlayerGhosts();
 
     public FabricWorldOverlayRenderer(BoxController boxController, Settings settings, SelectionManager selection,
                                       YawGizmoController yawGizmo, Supplier<AngleSolverState> angleSolver,
@@ -56,6 +58,7 @@ public final class FabricWorldOverlayRenderer {
 
     public void render(PoseStack poseStack, MultiBufferSource.BufferSource buffers, Vec3 camPos) {
         long renderStart = Perf.now();
+        keyframeGhosts.update(boxController, settings.showPlayerKeyframeGhosts);
 
         if (boxController.isEmpty()) {
             cached.close();
@@ -79,6 +82,10 @@ public final class FabricWorldOverlayRenderer {
         FabricBoxRenderer lines = new FabricBoxRenderer(pose, buffers.getBuffer(FabricRenderLayers.LINES), BoxRenderer.Mode.LINES);
         emitSelectionLines(lines);
         if (!boxController.isEmpty()) {
+            if (settings.showPlayerKeyframeGhosts) {
+                boxController.renderPlayerKeyframeOverlay(lines, BoxStyle.hitboxLineArgb(settings, false),
+                        BoxStyle.yawArrowArgb(settings));
+            }
             emitGizmo(lines, camPos);
             emitSelectedHitDistance(lines);
         }

@@ -9,6 +9,7 @@ import de.legoshi.parkourcalc.fabric.mixin.LocalPlayerAccessor;
 import de.legoshi.parkourcalc.fabric.mixin.PlayerAccessor;
 import de.legoshi.parkourcalc.fabric.sim.GhostPlayerEntity;
 import de.legoshi.parkourcalc.fabric.sim.MovementEffects;
+import de.legoshi.parkourcalc.fabric.sim.paired.WorldJournal;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
@@ -32,6 +33,7 @@ import net.minecraft.world.phys.Vec3;
 //? if >=1.21.2
 import java.util.Collections;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 public final class FabricPlaybackBridge implements PlaybackBridge {
 
@@ -54,6 +56,8 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
     private boolean ghostMode;
     private GhostPlayerEntity ghost;
     private final java.util.List<ReplaySample> replaySamples = new java.util.ArrayList<>();
+    private WorldJournal playbackWorldJournal;
+    private IntegratedServer playbackWorldServer;
 
     private record ReplaySample(int tick, Vec3 pos, Vec3 vel, boolean onGround, boolean sprinting,
                                 double fallDistance, float health, Vec3 serverVel, String serverDesc) {
@@ -169,10 +173,44 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
     @Override
     public void beginPlaybackCapture() {
         replaySamples.clear();
+        finishWorldUndo();
+        Minecraft mc = Minecraft.getInstance();
+        if (!isSingleplayer() || mc.level == null) return;
+        IntegratedServer server = mc.getSingleplayerServer();
+        if (server == null) return;
+        ServerLevel level = server.getLevel(mc.level.dimension());
+        if (level == null) return;
+        playbackWorldJournal = new WorldJournal(level);
+        playbackWorldServer = server;
+        playbackWorldJournal.beginWindow(0, true, false);
+    }
+
+    private void finishWorldUndo() {
+        WorldJournal journal = playbackWorldJournal;
+        playbackWorldJournal = null;
+        IntegratedServer server = playbackWorldServer;
+        playbackWorldServer = null;
+        if (journal != null && (server == null || server.isSameThread())) {
+            journal.shutdownAndNotifyAll();
+        } else if (journal != null) {
+            CompletableFuture<Void> restored = new CompletableFuture<>();
+            server.execute(() -> {
+                try {
+                    journal.shutdownAndNotifyAll();
+                    restored.complete(null);
+                } catch (RuntimeException failure) {
+                    restored.completeExceptionally(failure);
+                }
+            });
+            restored.join();
+        }
     }
 
     @Override
     public void capturePlaybackSample(int tickIndex) {
+        if (playbackWorldJournal != null) {
+            playbackWorldJournal.setCurrentTick(tickIndex);
+        }
         net.minecraft.world.entity.player.Player subject = ghostMode ? ghost : Minecraft.getInstance().player;
         if (subject == null) return;
         boolean diagnostics = de.legoshi.parkourcalc.core.DebugFlags.PAIRED_DIAGNOSTICS;
@@ -253,6 +291,7 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
 
     @Override
     public void finishPlaybackCapture() {
+        finishWorldUndo();
         if (replaySamples.isEmpty()) return;
         java.util.List<de.legoshi.parkourcalc.core.sim.TickState> states = FabricParkourCalculator.simStates();
         int firstDiverged = -1;

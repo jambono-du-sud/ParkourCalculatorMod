@@ -28,29 +28,40 @@ public final class BlockOverrideOutlines {
 
     public static boolean shouldRender(Settings settings, BlockOverrideWorld world) {
         if (world == null || !world.isAvailable()) return false;
-        if (world.isReplaying() && !settings.blockOverrideOutlinesDuringReplay) return false;
-        return world.preview() != null || (settings.viewBlockOverrides && !world.rows().isEmpty());
+        boolean allowRegularRows = !world.isReplaying() || settings.blockOverrideOutlinesDuringReplay;
+        return (allowRegularRows && world.preview() != null) || hasVisibleRows(settings, world, allowRegularRows);
     }
 
     public static void render(BoxRenderer faces, Settings settings, BlockOverrideWorld world) {
         if (!shouldRender(settings, world)) return;
+        boolean allowRegularRows = !world.isReplaying() || settings.blockOverrideOutlinesDuringReplay;
         double thickness = BoxStyle.blockOverrideOutlineWidth(settings);
         int[] preview = world.preview();
-        if (preview != null) {
+        if (allowRegularRows && preview != null) {
             cube(faces, preview[0], preview[1], preview[2], world.previewArgb(), false, thickness * PREVIEW_SCALE);
         }
-        if (!settings.viewBlockOverrides) return;
+        if (!settings.viewBlockOverrides && !settings.showPlayerPlacementOverlays) return;
         int row = world.viewRow();
         int placed = BoxStyle.blockOverridePlacedArgb(settings);
         int ahead = BoxStyle.blockOverrideAheadArgb(settings);
         int selected = BoxStyle.blockOverrideSelectedArgb(settings);
         BlockOverride chosen = world.selected();
         for (BlockOverride b : world.rows()) {
+            if (b.player ? !settings.showPlayerPlacementOverlays
+                    : (!allowRegularRows || !settings.viewBlockOverrides)) continue;
             if (!b.spec().valid()) continue;
             boolean active = b.activeAtRow(row);
             int argb = b == chosen ? selected : active ? placed : ahead;
             shape(faces, world.shape(b.block), b.x, b.y, b.z, argb, !active, thickness);
         }
+    }
+
+    private static boolean hasVisibleRows(Settings settings, BlockOverrideWorld world, boolean allowRegularRows) {
+        for (BlockOverride row : world.rows()) {
+            if (row.player ? settings.showPlayerPlacementOverlays
+                    : (allowRegularRows && settings.viewBlockOverrides)) return true;
+        }
+        return false;
     }
 
     private static void shape(BoxRenderer faces, List<AABB> boxes, int bx, int by, int bz, int argb, boolean dashed, double thickness) {

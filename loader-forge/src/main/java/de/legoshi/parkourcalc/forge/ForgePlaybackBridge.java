@@ -4,6 +4,7 @@ import de.legoshi.parkourcalc.core.ports.PlaybackBridge;
 import de.legoshi.parkourcalc.core.sim.Vec3dCore;
 import de.legoshi.parkourcalc.core.ui.InputRow;
 import de.legoshi.parkourcalc.forge.sim.GhostPlayerEntity;
+import de.legoshi.parkourcalc.forge.sim.PlaybackWorldUndo;
 import de.legoshi.parkourcalc.forge.sim.MovementEffects;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
@@ -43,6 +44,7 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
     private boolean ghostMode;
     private GhostPlayerEntity ghost;
     private MouseHelper originalMouseHelper;
+    private final PlaybackWorldUndo playbackWorldUndo = new PlaybackWorldUndo();
 
     InputRow getCurrentRow() {
         return currentRow;
@@ -499,6 +501,7 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
     @Override
     public void beginPlaybackCapture() {
         replaySamples.clear();
+        playbackWorldUndo.begin();
     }
 
     @Override
@@ -557,6 +560,7 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
 
     @Override
     public void finishPlaybackCapture() {
+        playbackWorldUndo.finish();
         if (replaySamples.isEmpty()) return;
         java.util.List<de.legoshi.parkourcalc.core.sim.TickState> states = ForgeParkourCalculator.simStates();
         int firstDiverged = -1;

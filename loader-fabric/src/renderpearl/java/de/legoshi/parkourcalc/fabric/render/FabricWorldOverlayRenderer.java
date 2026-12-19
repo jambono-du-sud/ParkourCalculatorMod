@@ -15,6 +15,7 @@ import de.legoshi.parkourcalc.core.ui.BoxStyle;
 import de.legoshi.parkourcalc.core.ui.SelectionManager;
 import de.legoshi.parkourcalc.core.ui.Settings;
 import de.legoshi.parkourcalc.core.ui.YawGizmoController;
+import de.legoshi.parkourcalc.fabric.sim.KeyframePlayerGhosts;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import net.minecraft.client.Minecraft;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
@@ -41,6 +42,7 @@ public final class FabricWorldOverlayRenderer {
     private final Supplier<AngleSolverState> angleSolver;
     private final BlockOverrideWorld blockOverrides;
     private final CachedBoxGeometry cached = new CachedBoxGeometry();
+    private final KeyframePlayerGhosts keyframeGhosts = new KeyframePlayerGhosts();
     private boolean platesAfterTranslucent;
 
     public FabricWorldOverlayRenderer(BoxController boxController, Settings settings, SelectionManager selection,
@@ -55,6 +57,7 @@ public final class FabricWorldOverlayRenderer {
     }
 
     public void prepare(LevelRenderContext context) {
+        keyframeGhosts.update(boxController, settings.showPlayerKeyframeGhosts);
         if (boxController.isEmpty()) {
             cached.close();
             return;
@@ -110,6 +113,7 @@ public final class FabricWorldOverlayRenderer {
         submitSelectionBlocks(context);
         submitBlockOverrideOutlines(context);
         submitSelectedHitDistance(context);
+        submitPlayerKeyframeOverlay(context);
 
         int gizmoIdx = yawGizmo.getSelectedIndex();
         if (gizmoIdx < 0) {
@@ -146,6 +150,21 @@ public final class FabricWorldOverlayRenderer {
                 boxController.renderPitchGizmo(linesRenderer, center, yawDeg, pitchDeg, radius, circleArgb, directionArgb);
             }
         });
+        poseStack.popPose();
+    }
+
+    private void submitPlayerKeyframeOverlay(LevelRenderContext context) {
+        if (!settings.showPlayerKeyframeGhosts || boxController.isEmpty()) return;
+        CameraRenderState camera = context.levelState().cameraRenderState;
+        Vec3 cameraPos = camera.pos;
+        PoseStack poseStack = new PoseStack();
+        poseStack.pushPose();
+        poseStack.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
+        context.submitNodeCollector().submitCustomGeometry(poseStack, FabricRenderLayers.THIN_LINES, (pose, buffer) ->
+                boxController.renderPlayerKeyframeOverlay(
+                        new FabricBoxRenderer(pose.pose(), buffer, BoxRenderer.Mode.LINES),
+                        BoxStyle.hitboxLineArgb(settings, false), BoxStyle.yawArrowArgb(settings))
+        );
         poseStack.popPose();
     }
 
