@@ -4,9 +4,8 @@ import de.legoshi.parkourcalc.core.sim.TickState;
 import de.legoshi.parkourcalc.core.sim.Vec3dCore;
 import de.legoshi.parkourcalc.core.ui.BoxController;
 import de.legoshi.parkourcalc.forge.McClient;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
-import net.minecraft.world.World;
+import net.minecraft.client.multiplayer.WorldClient;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -16,11 +15,11 @@ public final class KeyframePlayerGhosts {
     private static final int FIRST_ENTITY_ID = -2_000_000_000;
 
     private final List<KeyframePlayerGhost> ghosts = new ArrayList<KeyframePlayerGhost>();
-    private World world;
+    private WorldClient world;
 
     public void update(BoxController boxes, boolean enabled) {
         EntityPlayerSP player = McClient.player();
-        World currentWorld = McClient.world();
+        WorldClient currentWorld = McClient.world();
         if (!enabled || currentWorld == null || player == null || boxes.isEmpty()) {
             clear();
             return;
@@ -72,7 +71,7 @@ public final class KeyframePlayerGhosts {
     }
 
     private void remove(KeyframePlayerGhost ghost) {
-        World owner = world;
+        WorldClient owner = world;
         if (owner != null && ghost.world == owner) {
             owner.removeEntityFromWorld(ghost.getEntityId());
         }
