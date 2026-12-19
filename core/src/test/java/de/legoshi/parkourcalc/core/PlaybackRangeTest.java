@@ -106,6 +106,7 @@ public class PlaybackRangeTest {
         pc.start();
 
         assertTrue(pc.isRunning());
+        assertFalse(bridge.ghostPlaybackRequested);
         assertEquals("teleports to the runner's start position", new Vec3dCore(1, 2, 3), bridge.teleportPos);
         assertEquals(45f, bridge.teleportYaw, 0f);
         pc.tick();
@@ -114,6 +115,18 @@ public class PlaybackRangeTest {
         assertEquals(-1, pc.currentTick());
         pc.tick();
         assertEquals(0, pc.currentTick());
+    }
+
+    @Test
+    public void ghostStartRequestsVisibleGhostPlayback() {
+        InputData data = rows(2);
+        FakePlaybackBridge bridge = new FakePlaybackBridge();
+        PlaybackController pc = controller(bridge, new SimulationRunner(new FakeSimulator()), data);
+
+        pc.startAsGhost();
+
+        assertTrue(pc.isRunning());
+        assertTrue(bridge.ghostPlaybackRequested);
     }
 
     @Test

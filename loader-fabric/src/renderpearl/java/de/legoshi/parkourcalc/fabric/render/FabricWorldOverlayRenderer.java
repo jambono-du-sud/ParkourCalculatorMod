@@ -15,6 +15,7 @@ import de.legoshi.parkourcalc.core.ui.BoxStyle;
 import de.legoshi.parkourcalc.core.ui.SelectionManager;
 import de.legoshi.parkourcalc.core.ui.Settings;
 import de.legoshi.parkourcalc.core.ui.YawGizmoController;
+import de.legoshi.parkourcalc.fabric.sim.KeyframePlayerGhosts;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import net.minecraft.client.Minecraft;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
@@ -41,6 +42,7 @@ public final class FabricWorldOverlayRenderer {
     private final Supplier<AngleSolverState> angleSolver;
     private final BlockOverrideWorld blockOverrides;
     private final CachedBoxGeometry cached = new CachedBoxGeometry();
+    private final KeyframePlayerGhosts keyframeGhosts = new KeyframePlayerGhosts();
     private boolean platesAfterTranslucent;
 
     public FabricWorldOverlayRenderer(BoxController boxController, Settings settings, SelectionManager selection,
@@ -55,6 +57,7 @@ public final class FabricWorldOverlayRenderer {
     }
 
     public void prepare(LevelRenderContext context) {
+        keyframeGhosts.update(boxController, settings.showPlayerKeyframeGhosts);
         if (boxController.isEmpty()) {
             cached.close();
             return;
@@ -110,6 +113,7 @@ public final class FabricWorldOverlayRenderer {
         submitSelectionBlocks(context);
         submitBlockOverrideOutlines(context);
         submitSelectedHitDistance(context);
+        submitPlayerKeyframeOverlay(context);
 
         int gizmoIdx = yawGizmo.getSelectedIndex();
         if (gizmoIdx < 0) {
@@ -124,9 +128,10 @@ public final class FabricWorldOverlayRenderer {
         Vec3 cameraPos = camera.pos;
         boolean pitchMode = yawGizmo.isPitchMode();
         Float liveYaw = yawGizmo.getCurrentYawDegrees();
+        Float livePitch = yawGizmo.getCurrentPitchDegrees();
         double yawDeg = pitchMode ? yawGizmo.getPlaneYawDegrees()
                 : (liveYaw != null ? liveYaw : boxController.getYaw(gizmoIdx));
-        double pitchDeg = yawGizmo.getGizmoPitchDegrees();
+        double pitchDeg = livePitch != null ? livePitch : yawGizmo.getGizmoPitchDegrees();
         double radius = BoxStyle.yawGizmoRadius(cameraPos.x - center.x, cameraPos.y - center.y, cameraPos.z - center.z);
         int circleArgb = BoxStyle.yawGizmoCircleArgb(settings);
         int directionArgb = BoxStyle.yawGizmoDirectionArgb(settings);
@@ -136,12 +141,30 @@ public final class FabricWorldOverlayRenderer {
         poseStack.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
         context.submitNodeCollector().submitCustomGeometry(poseStack, FabricRenderLayers.THIN_LINES, (pose, buffer) -> {
             FabricBoxRenderer linesRenderer = new FabricBoxRenderer(pose.pose(), buffer, BoxRenderer.Mode.LINES);
+            boxController.renderActionRangeLineAt(linesRenderer, PathRenderPlan.reachProbe(), gizmoIdx,
+                    yawDeg, pitchDeg, BoxStyle.hitDistanceMissArgb(settings));
             if (pitchMode) {
                 boxController.renderPitchGizmo(linesRenderer, center, yawDeg, pitchDeg, radius, circleArgb, directionArgb);
             } else {
                 boxController.renderYawGizmo(linesRenderer, center, yawDeg, radius, circleArgb, directionArgb);
+                boxController.renderPitchGizmo(linesRenderer, center, yawDeg, pitchDeg, radius, circleArgb, directionArgb);
             }
         });
+        poseStack.popPose();
+    }
+
+    private void submitPlayerKeyframeOverlay(LevelRenderContext context) {
+        if (!settings.showPlayerKeyframeGhosts || boxController.isEmpty()) return;
+        CameraRenderState camera = context.levelState().cameraRenderState;
+        Vec3 cameraPos = camera.pos;
+        PoseStack poseStack = new PoseStack();
+        poseStack.pushPose();
+        poseStack.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
+        context.submitNodeCollector().submitCustomGeometry(poseStack, FabricRenderLayers.THIN_LINES, (pose, buffer) ->
+                boxController.renderPlayerKeyframeOverlay(
+                        new FabricBoxRenderer(pose.pose(), buffer, BoxRenderer.Mode.LINES),
+                        BoxStyle.hitboxLineArgb(settings, false), BoxStyle.yawArrowArgb(settings))
+        );
         poseStack.popPose();
     }
 

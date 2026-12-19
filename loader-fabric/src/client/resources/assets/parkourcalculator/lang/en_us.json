@@ -2,6 +2,8 @@
     "key.parkourcalculator.toggle_ui": "Toggle UI",
     "key.parkourcalculator.deselect_all": "Deselect all",
     "key.parkourcalculator.toggle_playback": "Start/Stop Playback",
+    "key.parkourcalculator.toggle_ghost_playback": "Start/Stop Ghost Playback",
+    "key.parkourcalculator.undo_playback": "Undo Last Replay Blocks",
     "key.parkourcalculator.add_landing_constraints": "Add block as constraint",
     "key.parkourcalculator.remove_selected_constraints": "Remove selected constraints",
     "key.parkourcalculator.extend_path_and_solve_to_block": "Extend Path & Solve to Block",

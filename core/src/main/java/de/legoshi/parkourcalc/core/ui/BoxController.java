@@ -514,6 +514,24 @@ public final class BoxController {
         }
     }
 
+    public void renderPlayerKeyframeOverlay(BoxRenderer renderer, int hitboxArgb, int arrowArgb) {
+        for (int i = 0; i < states.size(); i++) {
+            emitHitboxFullWireframeAt(renderer, hitboxArgb, false, i);
+            int facingIndex = Math.min(i + 1, states.size() - 1);
+            double yawRad = Math.toRadians(states.get(facingIndex).yaw);
+            double pitchRad = Math.toRadians(getPitch(facingIndex));
+            double fx = -Math.sin(yawRad);
+            double fz = Math.cos(yawRad);
+            double cosPitch = Math.cos(pitchRad);
+            double sinPitch = Math.sin(pitchRad);
+            Vec3dCore p = positions.get(i);
+            emitArrow(renderer, p.x, p.y + 0.9, p.z,
+                    fx * cosPitch, -sinPitch, fz * cosPitch,
+                    -fz, 0.0, fx,
+                    fx * sinPitch, cosPitch, fz * sinPitch, arrowArgb);
+        }
+    }
+
     private void emitFacingArrowAt(BoxRenderer renderer, boolean drawYaw, boolean drawCombined, int yawArgb, int combinedArgb, int i) {
         double half = boxSize * 0.5;
         Vec3dCore p = positions.get(i);
@@ -556,6 +574,19 @@ public final class BoxController {
         renderer.drawLine(p.x, eyeY, p.z,
                 p.x + dx * len, eyeY + dy * len, p.z + dz * len,
                 hit >= 0 ? hitArgb : missArgb);
+    }
+
+    public void renderActionRangeLineAt(BoxRenderer renderer, ReachProbe probe, int i,
+                                        double yawDegrees, double pitchDegrees, int argb) {
+        if (i < 0 || i >= states.size()) return;
+        Vec3dCore p = positions.get(i);
+        double eyeY = p.y + probe.eyeHeight(states.get(i).sneaking);
+        double[] look = probe.lookDirection((float) yawDegrees, (float) pitchDegrees);
+        double reach = probe.blockReach();
+        if (look == null || look.length < 3 || !(reach >= 0.0) || Double.isInfinite(reach)) return;
+        renderer.drawLine(p.x, eyeY, p.z,
+                p.x + look[0] * reach, eyeY + look[1] * reach, p.z + look[2] * reach,
+                argb);
     }
 
     private static void emitArrow(BoxRenderer renderer, double cx, double cy, double cz,

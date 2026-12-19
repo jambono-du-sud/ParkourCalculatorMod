@@ -4,12 +4,15 @@ import de.legoshi.parkourcalc.core.ports.PlaybackBridge;
 import de.legoshi.parkourcalc.core.sim.Vec3dCore;
 import de.legoshi.parkourcalc.core.ui.InputRow;
 import de.legoshi.parkourcalc.forge.sim.GhostPlayerEntity;
+import de.legoshi.parkourcalc.forge.sim.PlaybackWorldUndo;
 import de.legoshi.parkourcalc.forge.sim.MovementEffects;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.client.settings.KeyBinding;
+import net.minecraft.entity.ai.attributes.AttributeModifier;
+import net.minecraft.entity.ai.attributes.IAttributeInstance;
 //? if >=1.12
 import net.minecraft.entity.SharedMonsterAttributes;
 import net.minecraft.entity.player.EntityPlayerMP;
@@ -25,6 +28,7 @@ import net.minecraft.server.integrated.IntegratedServer;
 import net.minecraft.util.MouseHelper;
 import net.minecraft.util.MovementInput;
 
+import java.util.ArrayList;
 import java.util.UUID;
 
 @SuppressWarnings("DuplicatedCode")
@@ -41,8 +45,14 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
     private final InputRow currentRow = new InputRow();
     private MovementInput originalInput;
     private boolean ghostMode;
+    private boolean ghostPlaybackRequested;
+    private boolean replicaPlayback;
+    private boolean ghostLeftClickDown;
+    private boolean ghostRightClickDown;
+    private int previousCameraType = -1;
     private GhostPlayerEntity ghost;
     private MouseHelper originalMouseHelper;
+    private final PlaybackWorldUndo playbackWorldUndo = new PlaybackWorldUndo();
 
     InputRow getCurrentRow() {
         return currentRow;
@@ -52,8 +62,13 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
         return ghost;
     }
 
+    boolean isReplicaPlayback() {
+        return replicaPlayback;
+    }
+
     void installPlaybackInput(EntityPlayerSP player) {
         if (originalInput != null) return;
+        if (replicaPlayback) return;
         originalInput = player.movementInput;
         player.movementInput = ghostMode ? new FrozenMovementInput() : new PlaybackMovementInput(this);
     }
@@ -86,6 +101,7 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
 
     @Override
     public void beginReplayLockstep() {
+        if (ghostPlaybackRequested) return;
         de.legoshi.parkourcalc.core.ui.Settings s = ForgeParkourCalculator.settings();
         if (s == null || !s.lockstepReplay) return;
         if (!isSingleplayer()) return;
@@ -99,6 +115,9 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
 
     private void beginGhostPlayback(Vec3dCore pos, Vec3dCore vel, float yaw, de.legoshi.parkourcalc.core.sim.Checkpoint carry) {
         ghostMode = true;
+        replicaPlayback = ghostPlaybackRequested;
+        ghostLeftClickDown = false;
+        ghostRightClickDown = false;
         Minecraft mc = Minecraft.getMinecraft();
         WorldClient world = McClient.world();
         EntityPlayerSP client = McClient.player();
@@ -106,6 +125,7 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
         removeGhostEntity();
         GhostPlayerEntity g = new GhostPlayerEntity(world, client.getGameProfile());
         g.setInput(currentRow);
+        copyPlayerState(g, client);
         g.setLocationAndAngles(pos.x, pos.y, pos.z, yaw, client.rotationPitch);
         g.renderYawOffset = yaw;
         g.prevRenderYawOffset = yaw;
@@ -128,18 +148,60 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
         *///?}
         world.addEntityToWorld(GHOST_ENTITY_ID, g);
         ghost = g;
-        client.moveStrafing = 0.0F;
-        client.moveForward = 0.0F;
-        client.isJumping = false;
-        if (originalMouseHelper == null) {
-            originalMouseHelper = mc.mouseHelper;
-            mc.mouseHelper = new FrozenMouseHelper();
+        if (!replicaPlayback) {
+            client.moveStrafing = 0.0F;
+            client.moveForward = 0.0F;
+            client.isJumping = false;
+            if (originalMouseHelper == null) {
+                originalMouseHelper = mc.mouseHelper;
+                mc.mouseHelper = new FrozenMouseHelper();
+            }
+            if (previousCameraType < 0) {
+                previousCameraType = mc.gameSettings.thirdPersonView;
+            }
+            mc.gameSettings.thirdPersonView = 1;
+            mc.setRenderViewEntity(g);
         }
-        mc.setRenderViewEntity(g);
+    }
+
+    private static void copyPlayerState(GhostPlayerEntity ghost, EntityPlayerSP source) {
+        for (int i = 0; i < source.inventory.getSizeInventory(); i++) {
+            net.minecraft.item.ItemStack stack = source.inventory.getStackInSlot(i);
+            ghost.inventory.setInventorySlotContents(i, stack == null ? null : stack.copy());
+        }
+        ghost.inventory.currentItem = source.inventory.currentItem;
+        for (IAttributeInstance sourceAttribute : source.getAttributeMap().getAllAttributes()) {
+            IAttributeInstance ghostAttribute = ghost.getAttributeMap().getAttributeInstance(sourceAttribute.getAttribute());
+            if (ghostAttribute == null) continue;
+            //? if >=1.12 {
+            for (AttributeModifier modifier : new ArrayList<AttributeModifier>(ghostAttribute.getModifiers())) {
+                ghostAttribute.removeModifier(modifier);
+            }
+            //?}
+            ghostAttribute.setBaseValue(sourceAttribute.getBaseValue());
+            //? if >=1.12 {
+            for (AttributeModifier modifier : sourceAttribute.getModifiers()) {
+                ghostAttribute.applyModifier(modifier);
+            }
+            //?}
+        }
+        ghost.capabilities.disableDamage = source.capabilities.disableDamage;
+        ghost.capabilities.isFlying = source.capabilities.isFlying;
+        ghost.capabilities.allowFlying = source.capabilities.allowFlying;
+        ghost.capabilities.isCreativeMode = source.capabilities.isCreativeMode;
+        ghost.capabilities.allowEdit = source.capabilities.allowEdit;
+        ghost.capabilities.setFlySpeed(source.capabilities.getFlySpeed());
+        ghost.capabilities.setPlayerWalkSpeed(source.capabilities.getWalkSpeed());
+        ghost.setHealth(Math.min(source.getHealth(), ghost.getMaxHealth()));
+        ghost.getFoodStats().setFoodLevel(source.getFoodStats().getFoodLevel());
+        ghost.getFoodStats().setFoodSaturationLevel(source.getFoodStats().getSaturationLevel());
+        ghost.setAir(source.getAir());
+        ghost.setSprinting(source.isSprinting());
+        ghost.setSneaking(source.isSneaking());
     }
 
     void syncFrozenPlayerToServer() {
-        if (!ghostMode) return;
+        if (!ghostMode || replicaPlayback) return;
         EntityPlayerSP p = McClient.player();
         //? if >=1.12 {
         if (p == null || p.connection == null || p.isRiding()) return;
@@ -172,17 +234,25 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
 
     void endGhostPlayback() {
         Minecraft mc = Minecraft.getMinecraft();
-        if (originalMouseHelper != null) {
+        if (!replicaPlayback && originalMouseHelper != null) {
             if (mc.mouseHelper instanceof FrozenMouseHelper || mc.mouseHelper instanceof ReplicaMouseHelper) {
                 mc.mouseHelper = originalMouseHelper;
             }
             originalMouseHelper = null;
         }
-        if (ghost != null && mc.getRenderViewEntity() == ghost && McClient.player() != null) {
+        if (!replicaPlayback && ghost != null && mc.getRenderViewEntity() == ghost && McClient.player() != null) {
             mc.setRenderViewEntity(McClient.player());
+        }
+        if (!replicaPlayback && previousCameraType >= 0) {
+            mc.gameSettings.thirdPersonView = previousCameraType;
+            previousCameraType = -1;
         }
         removeGhostEntity();
         ghostMode = false;
+        replicaPlayback = false;
+        ghostLeftClickDown = false;
+        ghostRightClickDown = false;
+        ghostPlaybackRequested = false;
     }
 
     private void removeGhostEntity() {
@@ -201,7 +271,7 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
 
     @Override
     public void teleport(Vec3dCore pos, Vec3dCore vel, float yaw, de.legoshi.parkourcalc.core.sim.Checkpoint carry) {
-        if (!isSingleplayer()) {
+        if (!isSingleplayer() || ghostPlaybackRequested) {
             beginGhostPlayback(pos, vel, yaw, carry);
             return;
         }
@@ -285,13 +355,83 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
     @Override
     public void setKey(InputRow.Key key, boolean pressed) {
         currentRow.setKeyActive(key, pressed);
-        if (ghostMode) return;
+        if (ghostMode) {
+            if (key == InputRow.Key.LEFT_CLICK) {
+                if (pressed && !ghostLeftClickDown) performGhostBlockAction(true);
+                ghostLeftClickDown = pressed;
+            } else if (key == InputRow.Key.RIGHT_CLICK) {
+                if (pressed && !ghostRightClickDown) performGhostBlockAction(false);
+                ghostRightClickDown = pressed;
+            }
+            return;
+        }
         KeyBinding kb = bindFor(key);
         if (kb == null) return;
         KeyBinding.setKeyBindState(kb.getKeyCode(), pressed);
         if (pressed && isClickKey(key)) {
             KeyBinding.onTick(kb.getKeyCode());
         }
+    }
+
+    private void performGhostBlockAction(final boolean breakBlock) {
+        //? if >=1.12 {
+        final Minecraft mc = Minecraft.getMinecraft();
+        final GhostPlayerEntity actor = ghost;
+        final IntegratedServer server = mc.getIntegratedServer();
+        if (actor == null || server == null || !mc.isSingleplayer() || McClient.world() == null) return;
+        final net.minecraft.world.WorldServer level = server.getWorld(McClient.world().provider.getDimension());
+        if (level == null) return;
+        net.minecraft.util.math.RayTraceResult hit =
+                actor.rayTrace(mc.playerController.getBlockReachDistance(), 1.0F);
+        if (hit == null || hit.typeOfHit != net.minecraft.util.math.RayTraceResult.Type.BLOCK) return;
+        final net.minecraft.client.entity.EntityPlayerSP owner = McClient.player();
+        if (owner == null) return;
+        Runnable interaction = new Runnable() {
+            @Override
+            public void run() {
+                de.legoshi.parkourcalc.forge.sim.paired.PairedServerPlayer simulated =
+                        new de.legoshi.parkourcalc.forge.sim.paired.PairedServerPlayer(
+                                server, level, owner.getGameProfile());
+                simulated.setPositionAndRotation(actor.posX, actor.posY, actor.posZ,
+                        actor.rotationYaw, actor.rotationPitch);
+                for (int i = 0; i < actor.inventory.getSizeInventory(); i++) {
+                    net.minecraft.item.ItemStack stack = actor.inventory.getStackInSlot(i);
+                    simulated.inventory.setInventorySlotContents(i, stack == null ? null : stack.copy());
+                }
+                simulated.inventory.currentItem = actor.inventory.currentItem;
+                simulated.capabilities.isCreativeMode = actor.capabilities.isCreativeMode;
+                simulated.capabilities.allowEdit = actor.capabilities.allowEdit;
+                new de.legoshi.parkourcalc.forge.sim.paired.PairedGameHandler(server, simulated);
+                if (breakBlock) {
+                    simulated.interactionManager.tryHarvestBlock(hit.getBlockPos());
+                } else {
+                    net.minecraft.util.math.BlockPos pos = hit.getBlockPos();
+                    net.minecraft.util.math.Vec3d hitVec = hit.hitVec;
+                    simulated.interactionManager.processRightClickBlock(
+                            simulated, level, simulated.getHeldItemMainhand(),
+                            net.minecraft.util.EnumHand.MAIN_HAND, pos, hit.sideHit,
+                            (float) (hitVec.x - pos.getX()),
+                            (float) (hitVec.y - pos.getY()),
+                            (float) (hitVec.z - pos.getZ()));
+                }
+                for (int i = 0; i < actor.inventory.getSizeInventory(); i++) {
+                    net.minecraft.item.ItemStack stack = simulated.inventory.getStackInSlot(i);
+                    actor.inventory.setInventorySlotContents(i, stack == null ? null : stack.copy());
+                }
+            }
+        };
+        if (server.isCallingFromMinecraftThread()) interaction.run();
+        else {
+            try {
+                server.addScheduledTask(interaction).get();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while applying ghost block action", interrupted);
+            } catch (java.util.concurrent.ExecutionException failed) {
+                throw new IllegalStateException("Failed while applying ghost block action", failed.getCause());
+            }
+        }
+        //?}
     }
 
     private static boolean isClickKey(InputRow.Key key) {
@@ -410,11 +550,22 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
 
     @Override
     public void setHotbarSlot(int slotZeroBased) {
-        if (ghostMode) return;
         if (slotZeroBased < 0 || slotZeroBased > 8) return;
+        if (ghostMode) {
+            if (ghost != null) ghost.inventory.currentItem = slotZeroBased;
+            return;
+        }
         EntityPlayerSP p = McClient.player();
         if (p == null) return;
         p.inventory.currentItem = slotZeroBased;
+    }
+
+    @Override
+    public void setGhostPlaybackRequested(boolean requested) {
+        if (!requested && ghostPlaybackRequested && ghostMode && isSingleplayer()) {
+            endGhostPlayback();
+        }
+        ghostPlaybackRequested = requested;
     }
 
     private static boolean isPairedSimulationOn() {
@@ -499,6 +650,7 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
     @Override
     public void beginPlaybackCapture() {
         replaySamples.clear();
+        playbackWorldUndo.begin();
     }
 
     @Override
@@ -557,6 +709,7 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
 
     @Override
     public void finishPlaybackCapture() {
+        playbackWorldUndo.finishCapture();
         if (replaySamples.isEmpty()) return;
         java.util.List<de.legoshi.parkourcalc.core.sim.TickState> states = ForgeParkourCalculator.simStates();
         int firstDiverged = -1;
@@ -600,6 +753,11 @@ public final class ForgePlaybackBridge implements PlaybackBridge {
             printAccumulatorLine(sample);
         }
         replaySamples.clear();
+    }
+
+    @Override
+    public void undoLastPlaybackWorldChanges() {
+        playbackWorldUndo.rollbackLast();
     }
 
     @Override

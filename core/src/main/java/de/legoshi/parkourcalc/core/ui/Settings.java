@@ -1,5 +1,7 @@
 package de.legoshi.parkourcalc.core.ui;
 
+import de.legoshi.parkourcalc.core.PathfinderSearchProfile;
+
 public final class Settings {
 
     public static final int STRATFINDER_MIN_SEARCH_MINUTES = 1;
@@ -83,6 +85,8 @@ public final class Settings {
     private static final boolean DEFAULT_SHOW_HITBOX = false;
     private static final boolean DEFAULT_SHOW_FULL_HITBOX = false;
     private static final boolean DEFAULT_SHOW_SUBTICK = false;
+    private static final boolean DEFAULT_SHOW_PLAYER_KEYFRAME_GHOSTS = false;
+    private static final boolean DEFAULT_SHOW_PLAYER_PLACEMENT_OVERLAYS = true;
     private static final boolean DEFAULT_SHOW_COL_EFFECTS = false;
     private static final boolean DEFAULT_SHOW_COL_HOTBAR = false;
     private static final boolean DEFAULT_SHOW_CONSTRAINTS = true;
@@ -216,6 +220,8 @@ public final class Settings {
     public boolean showHitbox = DEFAULT_SHOW_HITBOX;
     public boolean showFullHitbox = DEFAULT_SHOW_FULL_HITBOX;
     public boolean showSubtick = DEFAULT_SHOW_SUBTICK;
+    public boolean showPlayerKeyframeGhosts = DEFAULT_SHOW_PLAYER_KEYFRAME_GHOSTS;
+    public boolean showPlayerPlacementOverlays = DEFAULT_SHOW_PLAYER_PLACEMENT_OVERLAYS;
     public boolean showColEffects = DEFAULT_SHOW_COL_EFFECTS;
     public boolean showColHotbar = DEFAULT_SHOW_COL_HOTBAR;
     public boolean showConstraints = DEFAULT_SHOW_CONSTRAINTS;
@@ -255,6 +261,10 @@ public final class Settings {
     public boolean viewServerEvents = DEFAULT_VIEW_SERVER_EVENTS;
     public boolean viewPerf = DEFAULT_VIEW_PERF_INFO;
     public boolean viewAngleSolver = DEFAULT_VIEW_ANGLE_SOLVER;
+    public boolean viewPathfinder = false;
+    public int pathfinderSearchProfile = PathfinderSearchProfile.BALANCED.settingId();
+    public boolean pathfinderGpu = true;
+    public int pathfinderTimeBudgetSeconds = PathfinderSearchProfile.BALANCED.defaultBudgetSeconds();
     public boolean viewVelocityMap = DEFAULT_VIEW_VELOCITY_MAP;
     public boolean viewTurnProfile = DEFAULT_VIEW_TURN_PROFILE;
     public boolean viewSenseFinder = DEFAULT_VIEW_SENSE_FINDER;
@@ -371,6 +381,8 @@ public final class Settings {
         showHitbox = DEFAULT_SHOW_HITBOX;
         showFullHitbox = DEFAULT_SHOW_FULL_HITBOX;
         showSubtick = DEFAULT_SHOW_SUBTICK;
+        showPlayerKeyframeGhosts = DEFAULT_SHOW_PLAYER_KEYFRAME_GHOSTS;
+        showPlayerPlacementOverlays = DEFAULT_SHOW_PLAYER_PLACEMENT_OVERLAYS;
         showColEffects = DEFAULT_SHOW_COL_EFFECTS;
         showColHotbar = DEFAULT_SHOW_COL_HOTBAR;
         showConstraints = DEFAULT_SHOW_CONSTRAINTS;
@@ -402,6 +414,10 @@ public final class Settings {
         viewServerEvents = DEFAULT_VIEW_SERVER_EVENTS;
         viewPerf = DEFAULT_VIEW_PERF_INFO;
         viewAngleSolver = DEFAULT_VIEW_ANGLE_SOLVER;
+        viewPathfinder = false;
+        pathfinderSearchProfile = PathfinderSearchProfile.BALANCED.settingId();
+        pathfinderGpu = true;
+        pathfinderTimeBudgetSeconds = PathfinderSearchProfile.BALANCED.defaultBudgetSeconds();
         viewVelocityMap = DEFAULT_VIEW_VELOCITY_MAP;
         viewTurnProfile = DEFAULT_VIEW_TURN_PROFILE;
         viewSenseFinder = DEFAULT_VIEW_SENSE_FINDER;

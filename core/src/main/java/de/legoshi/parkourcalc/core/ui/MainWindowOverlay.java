@@ -352,6 +352,10 @@ public final class MainWindowOverlay implements RenderInterface {
             settings.viewAngleSolver = !settings.viewAngleSolver;
             onSettingsChanged.run();
         }
+        if (ImGui.menuItem("Pathfinder", null, settings.viewPathfinder)) {
+            settings.viewPathfinder = !settings.viewPathfinder;
+            onSettingsChanged.run();
+        }
         if (ImGui.menuItem("Stratfinder", null, stratfinderOpen.getAsBoolean())) toggleStratfinder.run();
         if (ImGui.menuItem("Sense Finder", null, settings.viewSenseFinder)) {
             settings.viewSenseFinder = !settings.viewSenseFinder;

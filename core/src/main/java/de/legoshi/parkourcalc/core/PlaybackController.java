@@ -167,11 +167,19 @@ public final class PlaybackController {
     }
 
     public void start() {
+        start(false);
+    }
+
+    public void startAsGhost() {
+        start(true);
+    }
+
+    private void start(boolean ghostPlayback) {
         StartRange range = startRangeResolver != null ? startRangeResolver.get() : null;
         if (range == null) {
-            start(0, inputData.size(), runner.getStartPosition(), runner.getStartVelocity(), runner.getStartYaw(), runner.getCheckpoint(0));
+            start(0, inputData.size(), runner.getStartPosition(), runner.getStartVelocity(), runner.getStartYaw(), runner.getCheckpoint(0), ghostPlayback);
         } else {
-            start(range.startIndex, range.stopExclusive, range.pos, range.vel, range.yaw, range.carry);
+            start(range.startIndex, range.stopExclusive, range.pos, range.vel, range.yaw, range.carry, ghostPlayback);
         }
     }
 
@@ -188,6 +196,10 @@ public final class PlaybackController {
     }
 
     public void start(int startIndex, int stopExclusive, Vec3dCore pos, Vec3dCore vel, float yaw, Checkpoint carry) {
+        start(startIndex, stopExclusive, pos, vel, yaw, carry, false);
+    }
+
+    private void start(int startIndex, int stopExclusive, Vec3dCore pos, Vec3dCore vel, float yaw, Checkpoint carry, boolean ghostPlayback) {
         if (running) return;
         if (!canStart()) return;
         onStart.run();
@@ -211,6 +223,7 @@ public final class PlaybackController {
         }
         firstTickOnGround = runner.firstTickOnGround();
         onReplayRow.accept(from);
+        bridge.setGhostPlaybackRequested(ghostPlayback);
         bridge.beginReplayLockstep();
         bridge.teleport(pos, vel, yaw, carry);
         // Drop any user-held key so the warmup runs with an empty InputRow like the simulator does.

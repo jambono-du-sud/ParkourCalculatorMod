@@ -9,7 +9,7 @@ How code is split across modules and how to decide where a new file goes. `AGENT
 core/                  Java 8. ImGui-only UI, input data, the angle solver, value types, ports.
                        No Minecraft, Fabric, Forge, or LWJGL imports.
 forge-core/            Java 8. Shared by both Forge loaders. No Minecraft or Forge imports.
-gpu/                   Java 8. OpenCL implementation of core's SchedulePoolScreen port (JOCL). No Minecraft, Forge, Fabric or LWJGL imports.
+gpu/                   Java 8. OpenCL implementations of core's SchedulePoolScreen and PathfinderAccelerator ports (JOCL). No Minecraft, Forge, Fabric or LWJGL imports.
 loader-fabric/         Stonecutter tree for every Fabric target (26.3 on Java 25, 1.21.3 on Java 21, 1.20.4 on Java 17).
                        Loom, LWJGL 3. MC-touching code. Shared source under src/client/java, variants under src/<variant>/java.
 loader-forge/          Stonecutter tree for both Forge targets (1.12.2, 1.8.9). Java 8, Unimined, LWJGL 2. MC-touching code.
@@ -76,12 +76,13 @@ A symmetrical `fabric-lwjgl3-common/` is not worth it until a second LWJGL 3 loa
 
 ### `gpu/`
 
-The graphics-card implementation of core's `SchedulePoolScreen` port (the stratfinder's disk prefilter and affine screen, gh-554). Depends on `core` and on JOCL (`org.jocl:jocl`, pure OpenCL bindings with the natives inside the jar), **no Minecraft, Forge, Fabric or LWJGL imports**, so one jar serves every loader: Forge shades it, Fabric includes it next to `core`. Rules:
+The graphics-card implementations of core's `SchedulePoolScreen` and `PathfinderAccelerator` ports. Stratfinder uses OpenCL for its disk prefilter and affine screen; Pathfinder uses it only to score candidate states after the loader's full Minecraft collision simulation has run on the game thread. Depends on `core` and on JOCL (`org.jocl:jocl`, pure OpenCL bindings with the natives inside the jar), **no Minecraft, Forge, Fabric or LWJGL imports**, so one jar serves every loader: Forge shades it, Fabric includes it next to `core`. Rules:
 
-- The GPU screen is enabled by default for new settings and the CPU path is always the fallback. The loader only registers `OpenClPoolScreen.Factory` with `PoolScreenAccelerator`; nothing touches OpenCL until a search runs with `Settings.stratfinderGpu` on, and any failure (no runtime, no device, a kernel build error) is caught in `PoolScreenAccelerator.tryOpen`, shown in the Stratfinder window and the search continues on the CPU. Search duration, candidate pool capacity, CPU workers and GPU batch size are user-configurable and persisted.
+- OpenCL ranking is enabled by default for new settings, and CPU is always the fallback. Loaders register `OpenClPoolScreen.Factory` with `PoolScreenAccelerator` and `OpenClPathfinderRanking.Factory` with `PathfinderAccelerator`; neither path opens an OpenCL device until the corresponding search starts. OpenCL failures are surfaced in the corresponding window and search continues on the CPU. Stratfinder search duration, pool capacity, CPU workers and GPU batch size are persisted settings; Pathfinder search profile and budgets are persisted too.
 - The GPU is a ranker, never the certificate. The kernels are float32 and the screen is the pure linear model without the byte-exact linearisation, so `StructurePoolDriver` re-screens the kept pool with the CPU `UnitScreen` at the end of every level and the certify stays byte-exact on the CPU.
 - The kernel source `pool_screen.cl` reads the problem shape at runtime; `OpenClPoolScreen` compiles one program per size bucket (walls 12/24/36, facing groups 6/12, `MAX_W` / `MAX_G`), warms them up on a background thread when the setting is turned on and sends a problem wider than the largest bucket back to the CPU. GPU batches are bounded to 64 MiB of host schedule storage regardless of the configured target size. `global` is a reserved word in OpenCL C. The tuning constants at the top of the kernel can be overridden per run with `-Dpkc.gpu.def.<NAME>=<value>` for experiments.
 - No tests need a GPU: the fast suite never loads this module, the pool-as-set comparison against the CPU driver is a bench run (`NoTurnColdBench` with `-Dpkc.pool.gpu=true` and `-Dpkc.bench.dumpPool=true`).
+- Pathfinder's OpenCL scorer is a ranking optimization only: it never runs or certifies movement physics. Device/context/kernel errors are surfaced in the Pathfinder window and candidate ranking continues on the CPU.
 
 
 ## Ports (port-and-adapter pattern)

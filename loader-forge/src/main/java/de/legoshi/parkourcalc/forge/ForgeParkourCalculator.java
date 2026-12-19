@@ -2,7 +2,9 @@ package de.legoshi.parkourcalc.forge;
 
 import de.legoshi.parkourcalc.core.Application;
 import de.legoshi.parkourcalc.core.anglesolver.noturn.PoolScreenAccelerator;
+import de.legoshi.parkourcalc.core.PathfinderAccelerator;
 import de.legoshi.parkourcalc.gpu.OpenClPoolScreen;
+import de.legoshi.parkourcalc.gpu.OpenClPathfinderRanking;
 import de.legoshi.parkourcalc.core.PlaybackController;
 import de.legoshi.parkourcalc.core.anglesolver.BlockSelection;
 import de.legoshi.parkourcalc.core.save.FileSystemSaveStore;
@@ -88,6 +90,8 @@ public class ForgeParkourCalculator {
     private KeyBinding toggleKeyBinding;
     private KeyBinding deselectKeyBinding;
     private KeyBinding playbackKeyBinding;
+    private KeyBinding ghostPlaybackKeyBinding;
+    private KeyBinding undoPlaybackKeyBinding;
     private KeyBinding landingConstraintsKeyBinding;
     private KeyBinding removeConstraintsKeyBinding;
     private KeyBinding extendPathAndSolveKeyBinding;
@@ -140,6 +144,7 @@ public class ForgeParkourCalculator {
         application.getRecorder().setKeyCodes("lwjgl2");
         application.setBlockPicker(new ForgeBlockPicker());
         PoolScreenAccelerator.register(new OpenClPoolScreen.Factory());
+        PathfinderAccelerator.register(new OpenClPathfinderRanking.Factory());
         application.initSettingsStorage(configPath);
         blockCaptureEnabled = application.getSettings().experimentalBlockCapture;
         application.setPhysicsVariant(BpkModBridge.physicsVariant());
@@ -162,6 +167,10 @@ public class ForgeParkourCalculator {
         ClientRegistry.registerKeyBinding(deselectKeyBinding);
         playbackKeyBinding = new KeyBinding("key.parkourcalculator.toggle_playback", Keyboard.KEY_P, "key.categories.parkourcalculator");
         ClientRegistry.registerKeyBinding(playbackKeyBinding);
+        ghostPlaybackKeyBinding = new KeyBinding("key.parkourcalculator.toggle_ghost_playback", Keyboard.KEY_4, "key.categories.parkourcalculator");
+        ClientRegistry.registerKeyBinding(ghostPlaybackKeyBinding);
+        undoPlaybackKeyBinding = new KeyBinding("key.parkourcalculator.undo_playback", Keyboard.KEY_RSHIFT, "key.categories.parkourcalculator");
+        ClientRegistry.registerKeyBinding(undoPlaybackKeyBinding);
         landingConstraintsKeyBinding = new KeyBinding("key.parkourcalculator.add_landing_constraints", Keyboard.KEY_B, "key.categories.parkourcalculator");
         ClientRegistry.registerKeyBinding(landingConstraintsKeyBinding);
         removeConstraintsKeyBinding = new KeyBinding("key.parkourcalculator.remove_selected_constraints", Keyboard.KEY_X, "key.categories.parkourcalculator");
@@ -362,7 +371,7 @@ public class ForgeParkourCalculator {
 
     @SubscribeEvent
     public void onLivingAttack(net.minecraftforge.event.entity.living.LivingAttackEvent event) {
-        if (!application.isPlaybackRunning()) return;
+        if (!application.isPlaybackRunning() || playbackBridge.isReplicaPlayback()) return;
         //? if >=1.12 {
         if (!(event.getEntityLiving() instanceof net.minecraft.entity.player.EntityPlayer)) return;
         //?} else {
@@ -375,7 +384,7 @@ public class ForgeParkourCalculator {
 
     @SubscribeEvent
     public void onLivingHurt(net.minecraftforge.event.entity.living.LivingHurtEvent event) {
-        if (!application.isPlaybackRunning()) return;
+        if (!application.isPlaybackRunning() || playbackBridge.isReplicaPlayback()) return;
         if (!application.getSettings().pairedSimulation) return;
         //? if >=1.12 {
         if (!(event.getEntityLiving() instanceof net.minecraft.entity.player.EntityPlayerMP)) return;
@@ -399,6 +408,7 @@ public class ForgeParkourCalculator {
         if (!(event.player instanceof net.minecraft.entity.player.EntityPlayerMP)) return;
         if (event.player instanceof de.legoshi.parkourcalc.forge.sim.paired.PairedServerPlayer) return;
         if (!application.isPlaybackRunning()) return;
+        if (playbackBridge.isReplicaPlayback()) return;
         if (!playbackBridge.isSingleplayer()) return;
         if (application.getSettings().pairedSimulation) return;
         event.player.noClip = true;
@@ -411,6 +421,17 @@ public class ForgeParkourCalculator {
         } else if (pc.canStart()) {
             pc.start();
         }
+    }
+
+    private boolean toggleGhostPlayback() {
+        PlaybackController pc = application.getPlayback();
+        if (pc.isRunning()) {
+            pc.stop();
+            return true;
+        }
+        if (!pc.canStart()) return false;
+        pc.startAsGhost();
+        return pc.isRunning();
     }
 
     @SubscribeEvent
@@ -447,6 +468,14 @@ public class ForgeParkourCalculator {
         boolean playbackPressed = false;
         while (playbackKeyBinding.isPressed()) {
             playbackPressed = true;
+        }
+        boolean ghostPlaybackPressed = false;
+        while (ghostPlaybackKeyBinding.isPressed()) {
+            ghostPlaybackPressed = true;
+        }
+        boolean undoPlaybackPressed = false;
+        while (undoPlaybackKeyBinding.isPressed()) {
+            undoPlaybackPressed = true;
         }
         boolean landingConstraintsPressed = false;
         while (landingConstraintsKeyBinding.isPressed()) {
@@ -524,6 +553,12 @@ public class ForgeParkourCalculator {
             }
             if (playbackPressed && chordFree) {
                 togglePlayback();
+            }
+            if (ghostPlaybackPressed && chordFree) {
+                toggleGhostPlayback();
+            }
+            if (undoPlaybackPressed && chordFree && !application.isPlaybackRunning()) {
+                playbackBridge.undoLastPlaybackWorldChanges();
             }
             if (landingConstraintsPressed) {
                 boolean enter = Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);

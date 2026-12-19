@@ -7,8 +7,11 @@ import de.legoshi.parkourcalc.core.ui.MovementEffect;
 import de.legoshi.parkourcalc.fabric.mixin.KeyMappingAccessor;
 import de.legoshi.parkourcalc.fabric.mixin.LocalPlayerAccessor;
 import de.legoshi.parkourcalc.fabric.mixin.PlayerAccessor;
+import de.legoshi.parkourcalc.fabric.sim.FabricSimulator;
 import de.legoshi.parkourcalc.fabric.sim.GhostPlayerEntity;
 import de.legoshi.parkourcalc.fabric.sim.MovementEffects;
+import de.legoshi.parkourcalc.fabric.sim.paired.WorldJournal;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
@@ -18,6 +21,7 @@ import net.minecraft.client.player.ClientInput;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
@@ -27,11 +31,14 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.PositionMoveRotation;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Abilities;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 //? if >=1.21.2
 import java.util.Collections;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 public final class FabricPlaybackBridge implements PlaybackBridge {
 
@@ -52,8 +59,17 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
     /*private net.minecraft.client.player.Input originalInput;
     *///?}
     private boolean ghostMode;
+    private boolean ghostPlaybackRequested;
+    private boolean replicaPlayback;
+    private boolean ghostLeftClickDown;
+    private boolean ghostRightClickDown;
+    private CameraType previousCameraType;
     private GhostPlayerEntity ghost;
     private final java.util.List<ReplaySample> replaySamples = new java.util.ArrayList<>();
+    private WorldJournal playbackWorldJournal;
+    private IntegratedServer playbackWorldServer;
+    private WorldJournal pendingWorldUndo;
+    private IntegratedServer pendingWorldUndoServer;
 
     private record ReplaySample(int tick, Vec3 pos, Vec3 vel, boolean onGround, boolean sprinting,
                                 double fallDistance, float health, Vec3 serverVel, String serverDesc) {
@@ -69,6 +85,7 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
 
     void installPlaybackInput(LocalPlayer player) {
         if (originalInput != null) return;
+        if (replicaPlayback) return;
         originalInput = player.input;
         player.input = ghostMode ? new FrozenClientInput() : new PlaybackInput(this);
     }
@@ -110,6 +127,9 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
 
     private void beginGhostPlayback(Vec3dCore pos, Vec3dCore vel, float yaw, de.legoshi.parkourcalc.core.sim.Checkpoint carry) {
         ghostMode = true;
+        replicaPlayback = ghostPlaybackRequested;
+        ghostLeftClickDown = false;
+        ghostRightClickDown = false;
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         LocalPlayer client = mc.player;
@@ -118,6 +138,7 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
         GhostPlayerEntity g = new GhostPlayerEntity(level, client.getGameProfile());
         g.setId(GHOST_ENTITY_ID);
         g.setInput(currentRow);
+        copyPlayerState(g, client);
         snapTo(g, pos.x, pos.y, pos.z, yaw, client.getXRot());
         g.setYBodyRot(yaw);
         g.yBodyRotO = yaw;
@@ -137,10 +158,43 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
         g.copyModelCustomisationFrom(client);
         level.addEntity(g);
         ghost = g;
-        client.xxa = 0.0F;
-        client.zza = 0.0F;
-        client.setJumping(false);
-        mc.setCameraEntity(g);
+        if (!replicaPlayback) {
+            if (previousCameraType == null) {
+                previousCameraType = mc.options.getCameraType();
+            }
+            mc.options.setCameraType(CameraType.THIRD_PERSON_BACK);
+            client.xxa = 0.0F;
+            client.zza = 0.0F;
+            client.setJumping(false);
+        }
+        if (!replicaPlayback) mc.setCameraEntity(g);
+    }
+
+    private static void copyPlayerState(GhostPlayerEntity ghost, LocalPlayer source) {
+        var sourceInventory = source.getInventory();
+        var ghostInventory = ghost.getInventory();
+        for (int i = 0; i < sourceInventory.getContainerSize(); i++) {
+            ghostInventory.setItem(i, sourceInventory.getItem(i).copy());
+        }
+        //? if >=1.21.5 {
+        ghostInventory.setSelectedSlot(sourceInventory.getSelectedSlot());
+        //?} else {
+        /*ghostInventory.selected = sourceInventory.selected;
+        *///?}
+        FabricSimulator.copyBaseAttributes(ghost.getAttributes(), source.getAttributes());
+        ghost.getAbilities().invulnerable = source.getAbilities().invulnerable;
+        ghost.getAbilities().flying = source.getAbilities().flying;
+        ghost.getAbilities().mayfly = source.getAbilities().mayfly;
+        ghost.getAbilities().instabuild = source.getAbilities().instabuild;
+        ghost.getAbilities().mayBuild = source.getAbilities().mayBuild;
+        ghost.getAbilities().setFlyingSpeed(source.getAbilities().getFlyingSpeed());
+        ghost.getAbilities().setWalkingSpeed(source.getAbilities().getWalkingSpeed());
+        ghost.setHealth(Math.min(source.getHealth(), ghost.getMaxHealth()));
+        ghost.getFoodData().setFoodLevel(source.getFoodData().getFoodLevel());
+        ghost.getFoodData().setSaturation(source.getFoodData().getSaturationLevel());
+        ghost.setAirSupply(source.getAirSupply());
+        ghost.setSprinting(source.isSprinting());
+        ghost.setShiftKeyDown(source.isCrouching());
     }
 
     private ServerPlayer serverSideSelf() {
@@ -154,6 +208,7 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
 
     @Override
     public void beginReplayLockstep() {
+        if (ghostPlaybackRequested) return;
         if (!FabricParkourCalculator.getSettings().lockstepReplay) return;
         if (!isSingleplayer()) return;
         IntegratedServer server = Minecraft.getInstance().getSingleplayerServer();
@@ -169,10 +224,72 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
     @Override
     public void beginPlaybackCapture() {
         replaySamples.clear();
+        finishWorldCapture();
+        pendingWorldUndo = null;
+        pendingWorldUndoServer = null;
+        Minecraft mc = Minecraft.getInstance();
+        if (!isSingleplayer() || mc.level == null) return;
+        IntegratedServer server = mc.getSingleplayerServer();
+        if (server == null) return;
+        ServerLevel level = server.getLevel(mc.level.dimension());
+        if (level == null) return;
+        playbackWorldJournal = new WorldJournal(level);
+        playbackWorldServer = server;
+        playbackWorldJournal.beginWindow(0, true, false);
+    }
+
+    private void finishWorldCapture() {
+        WorldJournal journal = playbackWorldJournal;
+        playbackWorldJournal = null;
+        IntegratedServer server = playbackWorldServer;
+        playbackWorldServer = null;
+        if (journal == null) return;
+        if (server == null || server.isSameThread()) {
+            journal.endWindow();
+        } else if (journal != null) {
+            CompletableFuture<Void> stopped = new CompletableFuture<>();
+            server.execute(() -> {
+                try {
+                    journal.endWindow();
+                    stopped.complete(null);
+                } catch (RuntimeException failure) {
+                    stopped.completeExceptionally(failure);
+                }
+            });
+            stopped.join();
+        }
+        pendingWorldUndo = journal.size() > 0 ? journal : null;
+        pendingWorldUndoServer = journal.size() > 0 ? server : null;
+    }
+
+    @Override
+    public void undoLastPlaybackWorldChanges() {
+        WorldJournal journal = pendingWorldUndo;
+        IntegratedServer server = pendingWorldUndoServer;
+        pendingWorldUndo = null;
+        pendingWorldUndoServer = null;
+        if (journal == null) return;
+        if (server == null || server.isSameThread()) {
+            journal.shutdownAndNotifyAll();
+        } else {
+            CompletableFuture<Void> restored = new CompletableFuture<>();
+            server.execute(() -> {
+                try {
+                    journal.shutdownAndNotifyAll();
+                    restored.complete(null);
+                } catch (RuntimeException failure) {
+                    restored.completeExceptionally(failure);
+                }
+            });
+            restored.join();
+        }
     }
 
     @Override
     public void capturePlaybackSample(int tickIndex) {
+        if (playbackWorldJournal != null) {
+            playbackWorldJournal.setCurrentTick(tickIndex);
+        }
         net.minecraft.world.entity.player.Player subject = ghostMode ? ghost : Minecraft.getInstance().player;
         if (subject == null) return;
         boolean diagnostics = de.legoshi.parkourcalc.core.DebugFlags.PAIRED_DIAGNOSTICS;
@@ -253,6 +370,7 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
 
     @Override
     public void finishPlaybackCapture() {
+        finishWorldCapture();
         if (replaySamples.isEmpty()) return;
         java.util.List<de.legoshi.parkourcalc.core.sim.TickState> states = FabricParkourCalculator.simStates();
         int firstDiverged = -1;
@@ -306,7 +424,7 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
     }
 
     void syncFrozenPlayerToServer() {
-        if (!ghostMode) return;
+        if (!ghostMode || replicaPlayback) return;
         LocalPlayer p = Minecraft.getInstance().player;
         if (p == null || p.isPassenger()) return;
         LocalPlayerAccessor acc = (LocalPlayerAccessor) p;
@@ -343,11 +461,19 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
 
     void endGhostPlayback() {
         Minecraft mc = Minecraft.getInstance();
-        if (ghost != null && mc.getCameraEntity() == ghost && mc.player != null) {
+        if (!replicaPlayback && ghost != null && mc.getCameraEntity() == ghost && mc.player != null) {
             mc.setCameraEntity(mc.player);
+        }
+        if (!replicaPlayback && previousCameraType != null) {
+            mc.options.setCameraType(previousCameraType);
+            previousCameraType = null;
         }
         removeGhostEntity();
         ghostMode = false;
+        replicaPlayback = false;
+        ghostLeftClickDown = false;
+        ghostRightClickDown = false;
+        ghostPlaybackRequested = false;
     }
 
     private void removeGhostEntity() {
@@ -379,7 +505,7 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
 
     @Override
     public void teleport(Vec3dCore pos, Vec3dCore vel, float yaw, de.legoshi.parkourcalc.core.sim.Checkpoint carry) {
-        if (!isSingleplayer()) {
+        if (!isSingleplayer() || ghostPlaybackRequested) {
             beginGhostPlayback(pos, vel, yaw, carry);
             return;
         }
@@ -461,7 +587,7 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
 
     @Override
     public void teleportInPlace(Vec3dCore pos, Vec3dCore vel, float yaw) {
-        if (!isSingleplayer()) {
+        if (!isSingleplayer() || ghostPlaybackRequested) {
             teleport(pos, vel, yaw, null);
             return;
         }
@@ -486,7 +612,16 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
     @Override
     public void setKey(InputRow.Key key, boolean pressed) {
         currentRow.setKeyActive(key, pressed);
-        if (ghostMode) return;
+        if (ghostMode) {
+            if (key == InputRow.Key.LEFT_CLICK) {
+                if (pressed && !ghostLeftClickDown) performGhostBlockAction(true);
+                ghostLeftClickDown = pressed;
+            } else if (key == InputRow.Key.RIGHT_CLICK) {
+                if (pressed && !ghostRightClickDown) performGhostBlockAction(false);
+                ghostRightClickDown = pressed;
+            }
+            return;
+        }
         KeyMapping kb = bindFor(key);
         if (kb == null) return;
         kb.setDown(pressed);
@@ -494,6 +629,63 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
             KeyMappingAccessor acc = (KeyMappingAccessor) kb;
             acc.pkc$setClickCount(acc.pkc$getClickCount() + 1);
         }
+    }
+
+    private void performGhostBlockAction(boolean breakBlock) {
+        Minecraft mc = Minecraft.getInstance();
+        GhostPlayerEntity actor = ghost;
+        IntegratedServer server = mc.getSingleplayerServer();
+        if (actor == null || server == null || mc.level == null) return;
+        ServerLevel level = server.getLevel(mc.level.dimension());
+        if (level == null) return;
+        HitResult hit = actor.pick(ghostBlockReach(mc, actor), 1.0F, false);
+        if (hit.getType() != HitResult.Type.BLOCK || !(hit instanceof BlockHitResult blockHit)) return;
+        net.minecraft.client.player.LocalPlayer owner = mc.player;
+        if (owner == null) return;
+        Runnable interaction = () -> {
+            de.legoshi.parkourcalc.fabric.sim.paired.PairedServerPlayer simulated =
+                    new de.legoshi.parkourcalc.fabric.sim.paired.PairedServerPlayer(
+                            server, level, owner.getGameProfile());
+            snapTo(simulated, actor.getX(), actor.getY(), actor.getZ(), actor.getYRot(), actor.getXRot());
+            for (int i = 0; i < actor.getInventory().getContainerSize(); i++) {
+                simulated.getInventory().setItem(i, actor.getInventory().getItem(i).copy());
+            }
+            simulated.getAbilities().instabuild = actor.getAbilities().instabuild;
+            simulated.getAbilities().mayBuild = actor.getAbilities().mayBuild;
+            new de.legoshi.parkourcalc.fabric.sim.paired.PairedGameHandler(server, simulated);
+            if (breakBlock) {
+                simulated.gameMode.destroyBlock(blockHit.getBlockPos());
+            } else {
+                simulated.gameMode.useItemOn(simulated, level,
+                        simulated.getItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND),
+                        net.minecraft.world.InteractionHand.MAIN_HAND, blockHit);
+            }
+            for (int i = 0; i < actor.getInventory().getContainerSize(); i++) {
+                actor.getInventory().setItem(i, simulated.getInventory().getItem(i).copy());
+            }
+        };
+        if (server.isSameThread()) {
+            interaction.run();
+        } else {
+            CompletableFuture<Void> completed = new CompletableFuture<>();
+            server.execute(() -> {
+                try {
+                    interaction.run();
+                    completed.complete(null);
+                } catch (RuntimeException failure) {
+                    completed.completeExceptionally(failure);
+                }
+            });
+            completed.join();
+        }
+    }
+
+    private static double ghostBlockReach(Minecraft mc, GhostPlayerEntity actor) {
+        //? if >=1.20.5 {
+        return actor.blockInteractionRange();
+        //?} else {
+        /*return mc.gameMode == null ? 4.5 : mc.gameMode.getPickRange();
+        *///?}
     }
 
     private static boolean isClickKey(InputRow.Key key) {
@@ -607,8 +799,16 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
 
     @Override
     public void setHotbarSlot(int slotZeroBased) {
-        if (ghostMode) return;
         if (slotZeroBased < 0 || slotZeroBased > 8) return;
+        if (ghostMode) {
+            if (ghost == null) return;
+            //? if >=1.21.5 {
+            ghost.getInventory().setSelectedSlot(slotZeroBased);
+            //?} else {
+            /*ghost.getInventory().selected = slotZeroBased;
+            *///?}
+            return;
+        }
         LocalPlayer p = Minecraft.getInstance().player;
         if (p == null) return;
         //? if >=1.21.5 {
@@ -616,6 +816,14 @@ public final class FabricPlaybackBridge implements PlaybackBridge {
         //?} else {
         /*p.getInventory().selected = slotZeroBased;
         *///?}
+    }
+
+    @Override
+    public void setGhostPlaybackRequested(boolean requested) {
+        if (!requested && ghostPlaybackRequested && ghostMode && isSingleplayer()) {
+            endGhostPlayback();
+        }
+        ghostPlaybackRequested = requested;
     }
 
     @Override

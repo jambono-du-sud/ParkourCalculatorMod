@@ -511,6 +511,8 @@ public final class SettingsModal {
             checkboxRow("Show hitbox", "##show_hitbox", settings.showHitbox, TT_HITBOX, v -> settings.showHitbox = v);
             checkboxRow("Show full hitbox", "##show_full_hitbox", settings.showFullHitbox, TT_FULL_HITBOX, v -> settings.showFullHitbox = v);
             checkboxRow("Subtick visualization", "##show_subtick", settings.showSubtick, TT_SUBTICK, v -> settings.showSubtick = v);
+            checkboxRow("Show player at each keyframe", "##show_player_keyframes", settings.showPlayerKeyframeGhosts, "Render frozen player models with hitboxes and facing arrows along the simulated path.", v -> settings.showPlayerKeyframeGhosts = v);
+            checkboxRow("Show player block placements", "##show_player_placements", settings.showPlayerPlacementOverlays, "Show block overlays for player-placed block keyframes.", v -> settings.showPlayerPlacementOverlays = v);
             ThemeManager.endStandardFormTable();
         }
 

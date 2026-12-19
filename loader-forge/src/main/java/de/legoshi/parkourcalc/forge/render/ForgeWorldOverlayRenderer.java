@@ -15,6 +15,7 @@ import de.legoshi.parkourcalc.core.ui.BoxStyle;
 import de.legoshi.parkourcalc.core.ui.SelectionManager;
 import de.legoshi.parkourcalc.core.ui.Settings;
 import de.legoshi.parkourcalc.core.ui.YawGizmoController;
+import de.legoshi.parkourcalc.forge.sim.KeyframePlayerGhosts;
 import net.minecraft.client.Minecraft;
 //? if >=1.12
 import net.minecraft.client.renderer.BufferBuilder;
@@ -45,6 +46,7 @@ public final class ForgeWorldOverlayRenderer {
     private final Supplier<AngleSolverState> angleSolver;
     private final BlockOverrideWorld blockOverrides;
     private final ForgeCachedBoxGeometry cached = new ForgeCachedBoxGeometry();
+    private final KeyframePlayerGhosts keyframeGhosts = new KeyframePlayerGhosts();
 
     public ForgeWorldOverlayRenderer(BoxController boxController, Settings settings, SelectionManager selection,
                                        YawGizmoController yawGizmo, Supplier<AngleSolverState> angleSolver,
@@ -58,6 +60,7 @@ public final class ForgeWorldOverlayRenderer {
     }
 
     public void render(float partialTicks) {
+        keyframeGhosts.update(boxController, settings.showPlayerKeyframeGhosts);
         Entity view = Minecraft.getMinecraft().getRenderViewEntity();
         if (view == null) return;
 
@@ -106,8 +109,10 @@ public final class ForgeWorldOverlayRenderer {
             Vec3dCore center = boxController.getCenter(gizmoIdx);
             boolean pitchMode = yawGizmo.isPitchMode();
             Float liveYaw = yawGizmo.getCurrentYawDegrees();
+            Float livePitch = yawGizmo.getCurrentPitchDegrees();
             double yawDeg = pitchMode ? yawGizmo.getPlaneYawDegrees()
                     : (liveYaw != null ? liveYaw : boxController.getYaw(gizmoIdx));
+            double pitchDeg = livePitch != null ? livePitch : yawGizmo.getGizmoPitchDegrees();
             if (center != null) {
                 Tessellator tess = Tessellator.getInstance();
                 //? if >=1.12 {
@@ -118,12 +123,17 @@ public final class ForgeWorldOverlayRenderer {
                 buf.begin(GL11.GL_LINES, DefaultVertexFormats.POSITION_COLOR);
                 ForgeBoxRenderer linesRenderer = new ForgeBoxRenderer(buf, camX, camY, camZ, BoxRenderer.Mode.LINES);
                 double radius = BoxStyle.yawGizmoRadius(camX - center.x, camY - center.y, camZ - center.z);
+                boxController.renderActionRangeLineAt(linesRenderer, PathRenderPlan.reachProbe(), gizmoIdx,
+                        yawDeg, pitchDeg, BoxStyle.hitDistanceMissArgb(settings));
                 if (pitchMode) {
-                    boxController.renderPitchGizmo(linesRenderer, center, yawDeg, yawGizmo.getGizmoPitchDegrees(), radius,
+                    boxController.renderPitchGizmo(linesRenderer, center, yawDeg, pitchDeg, radius,
                             BoxStyle.yawGizmoCircleArgb(settings),
                             BoxStyle.yawGizmoDirectionArgb(settings));
                 } else {
                     boxController.renderYawGizmo(linesRenderer, center, yawDeg, radius,
+                            BoxStyle.yawGizmoCircleArgb(settings),
+                            BoxStyle.yawGizmoDirectionArgb(settings));
+                    boxController.renderPitchGizmo(linesRenderer, center, yawDeg, pitchDeg, radius,
                             BoxStyle.yawGizmoCircleArgb(settings),
                             BoxStyle.yawGizmoDirectionArgb(settings));
                 }
@@ -143,9 +153,11 @@ public final class ForgeWorldOverlayRenderer {
             tess.draw();
         }
 
-        if (settings.showHitDistanceLines && settings.hitDistanceSelectedOnly) {
+        if ((settings.showHitDistanceLines && settings.hitDistanceSelectedOnly)
+                || settings.showPlayerKeyframeGhosts) {
             Set<Integer> selected = selection.getSelectedBoxes();
-            if (!selected.isEmpty()) {
+            if ((settings.showHitDistanceLines && settings.hitDistanceSelectedOnly && !selected.isEmpty())
+                    || settings.showPlayerKeyframeGhosts) {
                 Tessellator tess = Tessellator.getInstance();
                 //? if >=1.12 {
                 BufferBuilder buf = tess.getBuffer();
@@ -154,11 +166,17 @@ public final class ForgeWorldOverlayRenderer {
                 *///?}
                 buf.begin(GL11.GL_LINES, DefaultVertexFormats.POSITION_COLOR);
                 ForgeBoxRenderer linesRenderer = new ForgeBoxRenderer(buf, camX, camY, camZ, BoxRenderer.Mode.LINES);
-                ReachProbe probe = PathRenderPlan.reachProbe();
-                int miss = BoxStyle.hitDistanceMissArgb(settings);
-                int hit = BoxStyle.hitDistanceHitArgb(settings);
-                for (int i : selected) {
-                    boxController.renderHitDistanceLineAt(linesRenderer, probe, i, miss, hit);
+                if (settings.showHitDistanceLines && settings.hitDistanceSelectedOnly) {
+                    ReachProbe probe = PathRenderPlan.reachProbe();
+                    int miss = BoxStyle.hitDistanceMissArgb(settings);
+                    int hit = BoxStyle.hitDistanceHitArgb(settings);
+                    for (int i : selected) {
+                        boxController.renderHitDistanceLineAt(linesRenderer, probe, i, miss, hit);
+                    }
+                }
+                if (settings.showPlayerKeyframeGhosts) {
+                    boxController.renderPlayerKeyframeOverlay(linesRenderer, BoxStyle.hitboxLineArgb(settings, false),
+                            BoxStyle.yawArrowArgb(settings));
                 }
                 tess.draw();
             }
