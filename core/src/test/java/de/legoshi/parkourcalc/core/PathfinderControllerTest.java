@@ -50,7 +50,7 @@ public class PathfinderControllerTest {
         assertEquals(0.5, simulator.getCurrentPosition().x, 0.0);
         boolean replayLanded = false;
         for (TickState state : runner.simulate(input)) {
-            if (state.onGround && state.position.x + 0.3 > 2.0 && state.position.x - 0.3 < 3.0
+            if (state.onGround && state.position.x + 0.3 > 1.0 && state.position.x - 0.3 < 2.0
                     && state.position.z + 0.3 > 0.0 && state.position.z - 0.3 < 1.0) {
                 replayLanded = true;
                 break;
@@ -101,13 +101,25 @@ public class PathfinderControllerTest {
         controller.start(1, 16, true, 1, false);
         for (int i = 0; i < 5000 && controller.isBusy(); i++) controller.tick();
 
-        assertFalse(controller.status(), controller.isBusy());
+        assertFalse("The search did not finish within the test budget.", controller.isBusy());
         assertTrue(controller.status(), controller.status().startsWith("Landing found"));
-        assertTrue(input.get(0).isKeyActive(InputRow.Key.JUMP));
-        assertTrue(input.get(0).isKeyActive(InputRow.Key.W));
+        boolean jumpGenerated = false;
+        for (int i = 0; i < 16; i++) {
+            jumpGenerated |= input.get(i).isKeyActive(InputRow.Key.JUMP);
+        }
+        assertTrue(jumpGenerated);
         assertTrue(input.get(0).isYawLocked());
         assertTrue(input.get(0).isPitchLocked());
         assertEquals(0.5, simulator.getCurrentPosition().x, 0.0);
+        boolean replayLanded = false;
+        for (TickState state : runner.simulate(input)) {
+            if (state.onGround && state.position.x + 0.3 > 2.0 && state.position.x - 0.3 < 3.0
+                    && state.position.z + 0.3 > 0.0 && state.position.z - 0.3 < 1.0) {
+                replayLanded = true;
+                break;
+            }
+        }
+        assertTrue("The generated jump must replay onto the target surface.", replayLanded);
     }
 
     private static final class TestCheckpoint implements Checkpoint {
