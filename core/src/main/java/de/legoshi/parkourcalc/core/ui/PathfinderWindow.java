@@ -119,12 +119,13 @@ public final class PathfinderWindow implements RenderInterface {
             settings.pathfinderTimeBudgetSeconds = budgetSeconds.get();
             saveSettings.run();
         }
-        if (Controls.checkbox("GPU candidate ranking", settings.pathfinderGpu)) {
+        if (Controls.checkbox("GPU candidate ranking (OpenGL)", settings.pathfinderGpu)) {
             settings.pathfinderGpu = !settings.pathfinderGpu;
             saveSettings.run();
         }
         if (busy) ImGui.endDisabled();
-        ImGui.textWrapped("GPU ranks candidate states only; Minecraft collision simulation stays on the CPU.");
+        ImGui.textWrapped("OpenGL compute ranks candidates only; Minecraft collision simulation stays on the CPU. "
+                + "Requires OpenGL 4.3; unsupported systems use CPU ranking.");
         ImGui.textWrapped("Yaw is searched per tick. Pitch is searched per tick around the target-facing angle and smoothed; pitch does not change walking or jumping physics.");
 
         if (busy) {

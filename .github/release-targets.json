@@ -1,1 +1,1 @@
-{"version": "1.16.1", "targets": ["fabric/1.20.4"]}
+{"version": "1.21.0", "targets": ["fabric/1.20.4", "fabric/1.21.3", "fabric/26.3"]}

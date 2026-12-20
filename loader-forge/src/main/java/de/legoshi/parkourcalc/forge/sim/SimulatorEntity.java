@@ -125,6 +125,10 @@ public class SimulatorEntity extends EntityPlayer {
     }
 
     public void resetPlayer(StartResumeState resume) {
+        resetPlayer(resume, true);
+    }
+
+    private void resetPlayer(StartResumeState resume, boolean warmupTicks) {
         this.noClip = true;
         this.extinguish();
         this.setHealth(this.getMaxHealth());
@@ -143,8 +147,10 @@ public class SimulatorEntity extends EntityPlayer {
 
         this.currentInput = new InputRow();
         this.sprintState = PlayerSprintMachine.State.initial();
-        this.onUpdate();
-        this.onUpdate();
+        if (warmupTicks) {
+            this.onUpdate();
+            this.onUpdate();
+        }
 
         //? if >=1.12 {
         this.setPosition(startPosition.x, startPosition.y, startPosition.z);
@@ -535,13 +541,12 @@ public class SimulatorEntity extends EntityPlayer {
         c.width = this.width;
         c.height = this.height;
         c.fallDistance = this.fallDistance;
+        c.ticksExisted = this.ticksExisted;
         return c;
     }
 
     public void restoreCheckpoint(Checkpoint c) {
-        // Start from the clean spawn baseline (same as a full run's resetToStart) so no uncaptured
-        // entity state from the previous run leaks in; the overlay below restores the history it carries.
-        resetPlayer();
+        resetPlayer(null, false);
         this.motionX = c.motionX;
         this.motionY = c.motionY;
         this.motionZ = c.motionZ;
@@ -562,6 +567,7 @@ public class SimulatorEntity extends EntityPlayer {
         this.width = c.width;
         this.height = c.height;
         this.fallDistance = c.fallDistance;
+        this.ticksExisted = c.ticksExisted;
         this.setPosition(c.posX, c.posY, c.posZ);
     }
 
@@ -619,5 +625,6 @@ public class SimulatorEntity extends EntityPlayer {
         float width;
         float height;
         float fallDistance;
+        int ticksExisted;
     }
 }
