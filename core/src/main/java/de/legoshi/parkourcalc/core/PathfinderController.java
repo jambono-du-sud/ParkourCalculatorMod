@@ -249,7 +249,8 @@ public final class PathfinderController {
         List<Expansion> expansions = new ArrayList<>();
         while (busy && work < workLimit && System.nanoTime() < stopAt) {
             if (beam.isEmpty()) {
-                if (expansions.isEmpty()) finishFailure("No viable physics states remain before the landing deadline.");
+                if (expansions.isEmpty()) finishFailure(
+                        "No route found within the bounded search. Beam pruning and candidate caps can miss valid routes.");
                 break;
             }
             if (depth >= bestRowCount) {
@@ -478,19 +479,19 @@ public final class PathfinderController {
     }
 
     private void deduplicateAndRank() {
-        Map<String, Node> unique = new HashMap<>();
+        Map<SearchKey, Node> unique = new HashMap<>();
         for (Node node : nextLayer) {
-            String key = stateKey(node);
+            SearchKey key = stateKey(node);
             Node previous = unique.get(key);
             if (previous == null || node.score < previous.score) unique.put(key, node);
         }
         List<Node> ranked = new ArrayList<>(unique.values());
         ranked.sort(Comparator.comparingDouble(node -> node.score));
         nextLayer.clear();
-        Map<String, Integer> bucketCounts = new HashMap<>();
+        Map<SearchKey, Integer> bucketCounts = new HashMap<>();
         List<Node> deferred = new ArrayList<>();
         for (Node node : ranked) {
-            String bucket = diversityBucket(node);
+            SearchKey bucket = diversityBucket(node);
             int count = bucketCounts.containsKey(bucket) ? bucketCounts.get(bucket) : 0;
             if (count < 2 && nextLayer.size() < beamWidth) {
                 nextLayer.add(node);
@@ -542,24 +543,27 @@ public final class PathfinderController {
         }
     }
 
-    private static String stateKey(Node node) {
-        return Math.round(node.position.x * 20) + ":" + Math.round(node.position.y * 20) + ":"
-                + Math.round(node.position.z * 20) + ":" + Math.round(node.velocity.x * 40) + ":"
-                + Math.round(node.velocity.y * 40) + ":" + Math.round(node.velocity.z * 40) + ":"
-                + Math.round(node.yaw / 5.0f) + ":" + node.onGround + ":" + node.sprinting + ":"
-                + node.sneaking + ":" + node.jumpUsed;
+    private static SearchKey stateKey(Node node) {
+        return new SearchKey(Math.round(node.position.x * 20.0), Math.round(node.position.y * 20.0),
+                Math.round(node.position.z * 20.0), Math.round(node.velocity.x * 40.0),
+                Math.round(node.velocity.y * 40.0), Math.round(node.velocity.z * 40.0),
+                Math.round(node.yaw / 5.0f), 0L, stateFlags(node));
     }
 
-    private static String diversityBucket(Node node) {
+    private static SearchKey diversityBucket(Node node) {
         double speed = StrictMath.sqrt(node.velocity.x * node.velocity.x + node.velocity.z * node.velocity.z);
         int velocityHeading = speed < 0.02 ? 0
                 : Math.round(wrapYaw((float) StrictMath.toDegrees(
                         StrictMath.atan2(-node.velocity.x, node.velocity.z))) / 30.0f);
         int velocitySpeed = Math.round((float) speed * 4.0f);
-        return Math.round(node.position.x * 2.0) + ":" + Math.round(node.position.y * 2.0) + ":"
-                + Math.round(node.position.z * 2.0) + ":" + velocityHeading + ":" + velocitySpeed + ":"
-                + Math.round(node.yaw / 45.0f) + ":" + node.onGround + ":" + node.sprinting + ":"
-                + node.sneaking + ":" + node.jumpUsed;
+        return new SearchKey(Math.round(node.position.x * 2.0), Math.round(node.position.y * 2.0),
+                Math.round(node.position.z * 2.0), velocityHeading, velocitySpeed,
+                Math.round(node.yaw / 45.0f), 0L, 0L, stateFlags(node));
+    }
+
+    private static int stateFlags(Node node) {
+        return (node.onGround ? 1 : 0) | (node.sprinting ? 2 : 0)
+                | (node.sneaking ? 4 : 0) | (node.jumpUsed ? 8 : 0);
     }
 
     private void finishFound(Node result) {
@@ -757,6 +761,52 @@ public final class PathfinderController {
 
     public double elapsedSeconds() {
         return startedAt == 0 ? 0.0 : (System.nanoTime() - startedAt) / 1_000_000_000.0;
+    }
+
+    private static final class SearchKey {
+        final long a;
+        final long b;
+        final long c;
+        final long d;
+        final long e;
+        final long f;
+        final long g;
+        final long h;
+        final int flags;
+
+        SearchKey(long a, long b, long c, long d, long e, long f, long g, long h, int flags) {
+            this.a = a;
+            this.b = b;
+            this.c = c;
+            this.d = d;
+            this.e = e;
+            this.f = f;
+            this.g = g;
+            this.h = h;
+            this.flags = flags;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof SearchKey)) return false;
+            SearchKey key = (SearchKey) other;
+            return a == key.a && b == key.b && c == key.c && d == key.d
+                    && e == key.e && f == key.f && g == key.g && h == key.h && flags == key.flags;
+        }
+
+        @Override
+        public int hashCode() {
+            int result = Long.valueOf(a).hashCode();
+            result = 31 * result + Long.valueOf(b).hashCode();
+            result = 31 * result + Long.valueOf(c).hashCode();
+            result = 31 * result + Long.valueOf(d).hashCode();
+            result = 31 * result + Long.valueOf(e).hashCode();
+            result = 31 * result + Long.valueOf(f).hashCode();
+            result = 31 * result + Long.valueOf(g).hashCode();
+            result = 31 * result + Long.valueOf(h).hashCode();
+            return 31 * result + flags;
+        }
     }
 
     private static final class Node {
