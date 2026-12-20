@@ -349,11 +349,13 @@ public final class PathfinderController {
             simulator.takeServerSimEvents();
 
             Vec3dCore position = simulator.getCurrentPosition();
+            Vec3dCore velocity = simulator.getCurrentVelocity();
+            boolean jumpTaken = expansion.parent.onGround && expansion.input.isKeyActive(InputRow.Key.JUMP)
+                    && velocity.y > expansion.parent.velocity.y + 1.0e-4;
             children.add(new Node(simulator.saveCheckpoint(), expansion.parent, expansion.input, position,
-                    simulator.getCurrentVelocity(), simulator.isCurrentOnGround(), simulator.isCurrentSprinting(),
+                    velocity, simulator.isCurrentOnGround(), simulator.isCurrentSprinting(),
                     simulator.isCurrentSneaking(), simulator.getCurrentYaw(),
-                    expansion.parent.jumpUsed || (expansion.parent.onGround
-                            && expansion.input.isKeyActive(InputRow.Key.JUMP))));
+                    expansion.parent.jumpUsed || jumpTaken));
             physicsNanos += System.nanoTime() - started;
         }
         return new SimulationBatch(children, physicsNanos);
