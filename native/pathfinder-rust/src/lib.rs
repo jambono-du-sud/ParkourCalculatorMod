@@ -1394,6 +1394,370 @@ pub extern "system" fn Java_de_legoshi_parkourcalc_gpu_RustPhysicsShadow_simulat
     output_array
 }
 
+
+/// Validation failures for a discrete Minecraft-style voxel collision grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoxelShapeError {
+    InvalidCoordinates,
+    InvalidOccupancy,
+    TooLarge,
+}
+
+/// A compact, immutable occupancy grid with exact world-space coordinate
+/// boundaries. Occupancy is x-major, then y, then z, matching Horizon's index.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoxelShapeGrid {
+    coordinates: [Vec<f64>; 3],
+    sizes: [usize; 3],
+    occupied: Vec<bool>,
+    cube: bool,
+}
+
+impl VoxelShapeGrid {
+    /// Build a non-uniform voxel shape. Every axis must have strictly
+    /// increasing, non-NaN boundaries; an axis with one boundary is empty.
+    pub fn from_grid(
+        coordinates: [Vec<f64>; 3],
+        occupied: &[bool],
+    ) -> Result<Self, VoxelShapeError> {
+        Self::build(coordinates, occupied, false)
+    }
+
+    /// Build a regular [0,1] grid with Horizon's arithmetic cube lookup.
+    pub fn from_cube(
+        sizes: [usize; 3],
+        occupied: &[bool],
+    ) -> Result<Self, VoxelShapeError> {
+        if sizes.contains(&0) {
+            return Err(VoxelShapeError::InvalidCoordinates);
+        }
+        let coordinates = sizes.map(|size| {
+            (0..=size)
+                .map(|index| index as f64 / size as f64)
+                .collect::<Vec<_>>()
+        });
+        Self::build(coordinates, occupied, true)
+    }
+
+    fn build(
+        coordinates: [Vec<f64>; 3],
+        occupied: &[bool],
+        cube: bool,
+    ) -> Result<Self, VoxelShapeError> {
+        if coordinates.iter().any(|axis| {
+            axis.is_empty()
+                || axis.len() > 1_048_577
+                || axis.iter().any(|value| value.is_nan())
+                || axis.windows(2).any(|pair| pair[0] >= pair[1])
+        }) {
+            return Err(VoxelShapeError::InvalidCoordinates);
+        }
+
+        let sizes = [
+            coordinates[0].len() - 1,
+            coordinates[1].len() - 1,
+            coordinates[2].len() - 1,
+        ];
+        let volume = sizes
+            .into_iter()
+            .try_fold(1usize, usize::checked_mul)
+            .ok_or(VoxelShapeError::TooLarge)?;
+        if volume > 1_048_576 {
+            return Err(VoxelShapeError::TooLarge);
+        }
+        if occupied.len() != volume {
+            return Err(VoxelShapeError::InvalidOccupancy);
+        }
+
+        Ok(Self {
+            coordinates,
+            sizes,
+            occupied: occupied.to_vec(),
+            cube,
+        })
+    }
+
+    #[inline]
+    pub fn sizes(&self) -> [usize; 3] {
+        self.sizes
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        !self.occupied.iter().any(|cell| *cell)
+    }
+
+    #[inline]
+    pub fn coordinates(&self, axis: usize) -> &[f64] {
+        &self.coordinates[axis]
+    }
+
+    /// Return a translated copy. The input coordinates are already in world
+    /// space; use this when moving a local block-state shape to its block pos.
+    pub fn translated(&self, offset: [f64; 3]) -> Self {
+        let coordinates = std::array::from_fn(|axis| {
+            self.coordinates[axis]
+                .iter()
+                .map(|value| *value + offset[axis])
+                .collect()
+        });
+        Self {
+            coordinates,
+            sizes: self.sizes,
+            occupied: self.occupied.clone(),
+            cube: false,
+        }
+    }
+
+    #[inline]
+    fn index(&self, x: usize, y: usize, z: usize) -> usize {
+        (x * self.sizes[1] + y) * self.sizes[2] + z
+    }
+
+    #[inline]
+    fn is_full(&self, x: i32, y: i32, z: i32) -> bool {
+        if x < 0
+            || y < 0
+            || z < 0
+            || x as usize >= self.sizes[0]
+            || y as usize >= self.sizes[1]
+            || z as usize >= self.sizes[2]
+        {
+            return false;
+        }
+        self.occupied[self.index(x as usize, y as usize, z as usize)]
+    }
+
+    #[inline]
+    fn find_index(&self, axis: usize, value: f64) -> i32 {
+        if self.cube {
+            let scaled = if value * self.sizes[axis] as f64 < -1.0 {
+                -1.0
+            } else {
+                java_min(value * self.sizes[axis] as f64, self.sizes[axis] as f64)
+            };
+            return scaled.floor() as i32;
+        }
+
+        // Upper-bound search, including the final outside cell index.
+        let coordinates = &self.coordinates[axis];
+        let mut start = 0usize;
+        let mut end = coordinates.len();
+        while start < end {
+            let middle = (start + end) / 2;
+            if value < coordinates[middle] {
+                end = middle;
+            } else {
+                start = middle + 1;
+            }
+        }
+        start as i32 - 1
+    }
+
+    /// Clip one movement component against this shape using Horizon's 26.3
+    /// discrete-grid collision walk (not a decomposition into coarse AABBs).
+    pub fn collide(&self, axis: usize, moving: AxisAlignedBox, amount: f64) -> f64 {
+        if self.is_empty() {
+            return amount;
+        }
+        if amount.abs() < COLLISION_EPSILON {
+            return 0.0;
+        }
+
+        let perpendicular_a = (axis + 1) % 3;
+        let perpendicular_b = (axis + 2) % 3;
+        let p_start = self.find_index(
+            perpendicular_a,
+            moving.min[perpendicular_a] + COLLISION_EPSILON,
+        ).max(0);
+        let p_end = (self.find_index(
+            perpendicular_a,
+            moving.max[perpendicular_a] - COLLISION_EPSILON,
+        ) + 1).min(self.sizes[perpendicular_a] as i32);
+        let q_start = self.find_index(
+            perpendicular_b,
+            moving.min[perpendicular_b] + COLLISION_EPSILON,
+        ).max(0);
+        let q_end = (self.find_index(
+            perpendicular_b,
+            moving.max[perpendicular_b] - COLLISION_EPSILON,
+        ) + 1).min(self.sizes[perpendicular_b] as i32);
+
+        let occupied_layer = |layer: i32| {
+            (p_start..p_end).any(|u| {
+                (q_start..q_end).any(|v| {
+                    let mut cell = [0i32; 3];
+                    cell[axis] = layer;
+                    cell[perpendicular_a] = u;
+                    cell[perpendicular_b] = v;
+                    self.is_full(cell[0], cell[1], cell[2])
+                })
+            })
+        };
+
+        if amount > 0.0 {
+            let start = self.find_index(
+                axis,
+                moving.max[axis] - COLLISION_EPSILON,
+            ) + 1;
+            for layer in start..self.sizes[axis] as i32 {
+                if occupied_layer(layer) {
+                    let distance = self.coordinates[axis][layer as usize] - moving.max[axis];
+                    return if distance >= -COLLISION_EPSILON {
+                        java_min(amount, distance)
+                    } else {
+                        amount
+                    };
+                }
+            }
+        } else if amount < 0.0 {
+            let start = self.find_index(
+                axis,
+                moving.min[axis] + COLLISION_EPSILON,
+            );
+            for layer in (0..start).rev() {
+                if occupied_layer(layer) {
+                    let distance =
+                        self.coordinates[axis][layer as usize + 1] - moving.min[axis];
+                    return if distance <= COLLISION_EPSILON {
+                        java_max(amount, distance)
+                    } else {
+                        amount
+                    };
+                }
+            }
+        }
+        amount
+    }
+}
+
+/// Resolve against composed discrete voxel shapes without converting them to
+/// a union of rectangular AABBs first.
+pub fn resolve_voxel_shape_movement(
+    movement: MotionDelta,
+    moving_box: AxisAlignedBox,
+    shapes: &[VoxelShapeGrid],
+) -> MotionDelta {
+    if shapes.is_empty() {
+        return movement;
+    }
+
+    let mut resolved = [0.0f64; 3];
+    let axes = if movement.x.abs() < movement.z.abs() {
+        [1usize, 2usize, 0usize]
+    } else {
+        [1usize, 0usize, 2usize]
+    };
+    let requested = [movement.x, movement.y, movement.z];
+
+    for axis in axes {
+        let mut amount = requested[axis];
+        if amount == 0.0 {
+            continue;
+        }
+        let moved_box = moving_box.translated(resolved);
+        for shape in shapes {
+            if amount.abs() < COLLISION_EPSILON {
+                amount = 0.0;
+                break;
+            }
+            amount = shape.collide(axis, moved_box, amount);
+        }
+        resolved[axis] = amount;
+    }
+
+    MotionDelta {
+        x: resolved[0],
+        y: resolved[1],
+        z: resolved[2],
+    }
+}
+
+/// Step-up movement over discrete voxel shapes, with a second world-query
+/// callback for the expanded step region. Shapes must use world-space coords.
+pub fn resolve_voxel_step_movement_with_collect<E>(
+    movement: MotionDelta,
+    moving_box: AxisAlignedBox,
+    max_step: f32,
+    on_ground: bool,
+    mut collect: impl FnMut(AxisAlignedBox) -> Result<Vec<VoxelShapeGrid>, E>,
+) -> Result<MotionDelta, E> {
+    let movement_vector = [movement.x, movement.y, movement.z];
+    let initial_shapes = if movement.x * movement.x + movement.y * movement.y
+        + movement.z * movement.z
+        == 0.0
+    {
+        Vec::new()
+    } else {
+        collect(moving_box.expand_towards(movement_vector))?
+    };
+    let resolved = resolve_voxel_shape_movement(movement, moving_box, &initial_shapes);
+    let landed = movement.y != resolved.y && movement.y < 0.0;
+    if !(max_step > 0.0)
+        || !(landed || on_ground)
+        || (movement.x == resolved.x && movement.z == resolved.z)
+    {
+        return Ok(resolved);
+    }
+
+    let step_box = if landed {
+        moving_box.translated([0.0, resolved.y, 0.0])
+    } else {
+        moving_box
+    };
+    let mut step_query = step_box.expand_towards([
+        movement.x,
+        f64::from(max_step),
+        movement.z,
+    ]);
+    if !landed {
+        step_query = step_query.expand_towards([0.0, -(1.0e-5_f32 as f64), 0.0]);
+    }
+    let step_shapes = collect(step_query)?;
+    let current_y = if landed { resolved.y as f32 } else { 0.0f32 };
+
+    let mut heights = Vec::<f32>::new();
+    for shape in &step_shapes {
+        for coordinate in shape.coordinates(1) {
+            let height = (*coordinate - step_box.min[1]) as f32;
+            if height < 0.0 || height == current_y {
+                continue;
+            }
+            if height > max_step {
+                break;
+            }
+            let height = if height.is_nan() { f32::NAN } else { height };
+            if !heights.iter().any(|existing| existing.to_bits() == height.to_bits()) {
+                heights.push(height);
+            }
+        }
+    }
+    heights.sort_unstable_by(f32::total_cmp);
+
+    for height in heights {
+        let candidate = resolve_voxel_shape_movement(
+            MotionDelta {
+                x: movement.x,
+                y: f64::from(height),
+                z: movement.z,
+            },
+            step_box,
+            &step_shapes,
+        );
+        let candidate_distance = candidate.x * candidate.x + candidate.z * candidate.z;
+        let resolved_distance = resolved.x * resolved.x + resolved.z * resolved.z;
+        if candidate_distance > resolved_distance {
+            let vertical_adjustment = moving_box.min[1] - step_box.min[1];
+            return Ok(MotionDelta {
+                x: candidate.x,
+                y: candidate.y - vertical_adjustment,
+                z: candidate.z,
+            });
+        }
+    }
+    Ok(resolved)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2528,6 +2892,154 @@ mod tests {
         assert!((state.vx - (-0.4f64 * 0.8f64 * 0.5)).abs() < 1.0e-15);
         assert_eq!(state.vy, 0.123);
     }
+
+    fn half_slab_shape() -> VoxelShapeGrid {
+        VoxelShapeGrid::from_grid(
+            [vec![0.0, 1.0], vec![0.0, 0.5], vec![0.0, 1.0]],
+            &[true],
+        ).unwrap()
+    }
+
+    #[test]
+    fn voxel_shape_grid_validates_coordinates_and_occupancy() {
+        assert_eq!(
+            VoxelShapeGrid::from_grid(
+                [vec![0.0, 1.0], vec![0.0, 1.0], vec![0.0, 1.0]],
+                &[],
+            ).unwrap_err(),
+            VoxelShapeError::InvalidOccupancy
+        );
+        assert_eq!(
+            VoxelShapeGrid::from_grid(
+                [vec![0.0, f64::NAN], vec![0.0, 1.0], vec![0.0, 1.0]],
+                &[true],
+            ).unwrap_err(),
+            VoxelShapeError::InvalidCoordinates
+        );
+        assert_eq!(
+            VoxelShapeGrid::from_cube([0, 1, 1], &[]).unwrap_err(),
+            VoxelShapeError::InvalidCoordinates
+        );
+    }
+
+    #[test]
+    fn voxel_shape_grid_supports_empty_and_translated_shapes() {
+        let empty = VoxelShapeGrid::from_grid(
+            [vec![0.0], vec![0.0], vec![0.0]],
+            &[],
+        ).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(empty.sizes(), [0, 0, 0]);
+
+        let slab = half_slab_shape().translated([10.0, 64.0, -3.0]);
+        assert_eq!(slab.coordinates(0), &[10.0, 11.0]);
+        assert_eq!(slab.coordinates(1), &[64.0, 64.5]);
+        assert_eq!(slab.coordinates(2), &[-3.0, -2.0]);
+        assert!(!slab.is_empty());
+    }
+
+    #[test]
+    fn discrete_voxel_shape_clips_movement_to_partial_slab() {
+        let slab = half_slab_shape();
+        let moving = AxisAlignedBox::new([-0.6, 0.0, 0.2], [-0.2, 1.8, 0.8]);
+        let result = resolve_voxel_shape_movement(
+            MotionDelta { x: 1.0, y: 0.0, z: 0.1 },
+            moving,
+            &[slab],
+        );
+        assert!((result.x - 0.2).abs() < 1.0e-12);
+        assert_eq!(result.y, 0.0);
+        assert!((result.z - 0.1).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn discrete_voxel_shape_preserves_gaps_between_occupied_cells() {
+        // Only the upper half of the unit block is occupied. An entity below
+        // it must move under the empty lower half without a false collision.
+        let upper_half = VoxelShapeGrid::from_grid(
+            [vec![0.0, 1.0], vec![0.0, 0.5, 1.0], vec![0.0, 1.0]],
+            &[false, true],
+        ).unwrap();
+        let moving = AxisAlignedBox::new([-0.6, 0.0, 0.1], [-0.2, 0.4, 0.9]);
+        let result = resolve_voxel_shape_movement(
+            MotionDelta { x: 1.0, y: 0.0, z: 0.0 },
+            moving,
+            &[upper_half],
+        );
+        assert_eq!(result.x, 1.0);
+    }
+
+    #[test]
+    fn voxel_cube_uses_horizon_arithmetic_cell_indexing() {
+        let cube = VoxelShapeGrid::from_cube([2, 2, 2], &[true; 8]).unwrap();
+        assert_eq!(cube.find_index(0, -1.0), -1);
+        assert_eq!(cube.find_index(0, -0.5), -1);
+        assert_eq!(cube.find_index(0, 0.0), 0);
+        assert_eq!(cube.find_index(0, 0.5), 1);
+        assert_eq!(cube.find_index(0, 1.0), 2);
+    }
+
+    #[test]
+    fn voxel_shape_step_up_uses_internal_grid_height_for_stair_tread() {
+        // Lower half is solid across X; upper half is solid only on the far
+        // half, creating a two-level composed stair shape.
+        let stair = VoxelShapeGrid::from_grid(
+            [
+                vec![0.0, 0.5, 1.0],
+                vec![0.0, 0.5, 1.0],
+                vec![0.0, 1.0],
+            ],
+            &[true, false, true, true],
+        ).unwrap();
+        let moving = AxisAlignedBox::new([-0.8, 0.0, 0.2], [-0.2, 1.8, 0.8]);
+        let result = resolve_voxel_shape_movement(
+            MotionDelta { x: 1.0, y: 0.0, z: 0.0 },
+            moving,
+            &[stair.clone()],
+        );
+        assert!((result.x - 0.2).abs() < 1.0e-12);
+
+        let stepped = resolve_voxel_step_movement_with_collect(
+            MotionDelta { x: 1.0, y: 0.0, z: 0.0 },
+            moving,
+            0.6,
+            true,
+            |_| Ok::<_, ()>(vec![stair.clone()]),
+        ).unwrap();
+        assert!((stepped.x - 0.7).abs() < 1.0e-12);
+        assert_eq!(stepped.y, 0.5);
+    }
+
+    #[test]
+    fn voxel_step_second_query_can_discover_overhead_shape() {
+        let slab = half_slab_shape();
+        let ceiling = VoxelShapeGrid::from_grid(
+            [vec![0.0, 1.0], vec![2.0, 2.5], vec![0.0, 1.0]],
+            &[true],
+        ).unwrap();
+        let moving = AxisAlignedBox::new([-0.8, 0.0, 0.2], [-0.2, 1.8, 0.8]);
+        let mut queries = 0usize;
+
+        let result = resolve_voxel_step_movement_with_collect(
+            MotionDelta { x: 1.0, y: 0.0, z: 0.0 },
+            moving,
+            0.6,
+            true,
+            |_| {
+                queries += 1;
+                if queries == 1 {
+                    Ok::<_, ()>(vec![slab.clone()])
+                } else {
+                    Ok::<_, ()>(vec![slab.clone(), ceiling.clone()])
+                }
+            },
+        ).unwrap();
+
+        assert_eq!(queries, 2);
+        assert!((result.x - 0.2).abs() < 1.0e-12);
+        assert_eq!(result.y, 0.0);
+    }
+
 
     #[test]
     fn default_flying_speed_matches_living_entity() {
