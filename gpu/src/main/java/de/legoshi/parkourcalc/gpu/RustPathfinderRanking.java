@@ -96,6 +96,10 @@ public final class RustPathfinderRanking {
         }
     }
 
+    static boolean ensureNativeLoaded() {
+        return loadNative();
+    }
+
     private static native float scoreNative(double dx, double dy, double dz,
                                             double vx, double vz, double lookahead);
 }
