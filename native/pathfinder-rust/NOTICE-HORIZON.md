@@ -13,6 +13,7 @@ Relevant upstream files at that pinned commit:
 - `crates/horizon-world/src/living_motion.rs`
 - `crates/horizon-world/src/living_air.rs`
 - `crates/horizon-world/src/player_travel.rs`
+- `crates/horizon-world/src/entity_move.rs`
 - `crates/horizon-core/src/geometry/trig.rs`
 - `crates/horizon-core/src/geometry/movement.rs`
 - `crates/horizon-core/src/geometry/shape.rs`
@@ -23,12 +24,14 @@ Upstream copyright: Horizon contributors.
 The port currently covers isolated jump, jump-boost, sprint impulse, gravity,
 Slow Falling gravity, input rotation, friction-influenced speed, climbable
 velocity constraints, post-movement air drag, selected player swimming/flight
-calculations, axis-ordered collision resolution against rectangular AABBs,
-and a bounded step-up attempt based on AABB top boundaries.
+calculations, the unloaded-client-chunk vertical fallback, post-collision
+climb/powder-snow impulse, Entity.move collision flags and block-speed scaling,
+axis-ordered collision resolution against rectangular AABBs, and a bounded
+step-up attempt that recollects AABBs for its expanded query.
 
-It does not include Horizon's complete voxel-shape collision engine, dynamic
-block collision collection, contextual block shapes, entity collision
-collection, fluids, full player travel, or entity tick engine. Final route
+It does not include Horizon's complete voxel-shape collision engine, vanilla
+world/block/entity collision collectors, contextual block shapes, fluid
+simulation, full player travel orchestration, or complete entity tick engine. Final route
 verification remains with the Java simulator. The Rust movement primitives
 are not yet wired into JNI path simulation.
 
