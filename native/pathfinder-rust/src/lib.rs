@@ -247,7 +247,7 @@ pub fn friction_influenced_speed(
     friction: f32,
 ) -> f32 {
     if on_ground {
-        if friction > 0.6 {
+        if f64::from(friction) > 0.6 {
             speed * (0.21600002f32 / (friction * friction * friction))
         } else {
             speed
@@ -282,6 +282,24 @@ pub fn handle_on_climbable(
     }
 }
 
+/// LivingEntity.relativeFrictionMovement's post-move climb/powder-snow
+/// vertical impulse. Call after collision resolution, before air gravity.
+#[inline]
+pub fn apply_post_collision_climb_boost(
+    state: &mut MotionState,
+    horizontal_collision: bool,
+    jumping: bool,
+    on_climbable: bool,
+    was_in_powder_snow: bool,
+    can_walk_powder_snow: bool,
+) {
+    if (horizontal_collision || jumping)
+        && (on_climbable || (was_in_powder_snow && can_walk_powder_snow))
+    {
+        state.vy = 0.2;
+    }
+}
+
 /// Friction factors applied after movement/collision in LivingEntity.travelInAir.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AirTravelDrag {
@@ -307,6 +325,37 @@ pub fn air_travel_drag(
 
 /// Final force and drag phase of LivingEntity.travelInAir. The caller must
 /// first apply input and run the authoritative collision/move step.
+pub fn finish_air_travel_with_environment(
+    state: &mut MotionState,
+    effective_gravity: f64,
+    levitation_amplifier: Option<i32>,
+    client_side: bool,
+    has_chunk_at_support: bool,
+    player_y: f64,
+    minimum_y: f64,
+    discard_friction: bool,
+    friction: f32,
+    air_drag_modifier: f32,
+    omnidirectional_air_mover: bool,
+) {
+    if let Some(amplifier) = levitation_amplifier {
+        state.vy += (0.05 * f64::from(amplifier.wrapping_add(1)) - state.vy) * 0.2;
+    } else if !client_side || has_chunk_at_support {
+        state.vy -= effective_gravity;
+    } else {
+        state.vy = if player_y > minimum_y { -0.1 } else { 0.0 };
+    }
+
+    if !discard_friction {
+        let drag = air_travel_drag(friction, air_drag_modifier, omnidirectional_air_mover);
+        state.vx *= f64::from(drag.horizontal);
+        state.vy *= f64::from(drag.vertical);
+        state.vz *= f64::from(drag.horizontal);
+    }
+}
+
+/// Convenience for worlds where the support chunk is available or the
+/// simulation is server-side. Client adapters can pass chunk state explicitly.
 pub fn finish_air_travel(
     state: &mut MotionState,
     effective_gravity: f64,
@@ -316,18 +365,19 @@ pub fn finish_air_travel(
     air_drag_modifier: f32,
     omnidirectional_air_mover: bool,
 ) {
-    if let Some(amplifier) = levitation_amplifier {
-        state.vy += (0.05 * f64::from(amplifier.wrapping_add(1)) - state.vy) * 0.2;
-    } else {
-        state.vy -= effective_gravity;
-    }
-
-    if !discard_friction {
-        let drag = air_travel_drag(friction, air_drag_modifier, omnidirectional_air_mover);
-        state.vx *= f64::from(drag.horizontal);
-        state.vy *= f64::from(drag.vertical);
-        state.vz *= f64::from(drag.horizontal);
-    }
+    finish_air_travel_with_environment(
+        state,
+        effective_gravity,
+        levitation_amplifier,
+        false,
+        true,
+        0.0,
+        0.0,
+        discard_friction,
+        friction,
+        air_drag_modifier,
+        omnidirectional_air_mover,
+    );
 }
 
 
@@ -868,12 +918,23 @@ mod tests {
     }
 
     #[test]
-    fn ground_speed_uses_friction_cubed_and_air_uses_flying_speed() {
+    fn ground_speed_uses_f64_friction_threshold_and_flying_speed_in_air() {
         assert_eq!(friction_influenced_speed(false, 0.1, 0.02, 0.6), 0.02);
-        assert_eq!(friction_influenced_speed(true, 0.1, 0.02, 0.6), 0.1);
+
+        // 0.6f32 widens to a value slightly greater than the f64 literal 0.6;
+        // Horizon's 26.3 implementation therefore takes the friction-cubed path.
+        let threshold = 0.6f32;
+        assert!(f64::from(threshold) > 0.6);
+        let expected_threshold =
+            0.1f32 * (0.21600002f32 / (threshold * threshold * threshold));
+        assert_eq!(friction_influenced_speed(true, 0.1, 0.02, threshold), expected_threshold);
+
         let speed = friction_influenced_speed(true, 0.1, 0.02, 0.8);
         let expected = 0.1f32 * (0.21600002f32 / (0.8 * 0.8 * 0.8));
         assert_eq!(speed, expected);
+
+        let below = f32::from_bits(threshold.to_bits() - 1);
+        assert_eq!(friction_influenced_speed(true, 0.1, 0.02, below), 0.1);
     }
 
     #[test]
@@ -898,6 +959,58 @@ mod tests {
         let mut scaffold = MotionState { vx: 0.0, vy: -0.1, vz: 0.0 };
         handle_on_climbable(&mut scaffold, true, true, true, true);
         assert_eq!(scaffold.vy, -0.1);
+    }
+
+    #[test]
+    fn post_collision_climb_boost_requires_horizontal_collision_or_jump() {
+        let mut state = MotionState { vx: 0.0, vy: -0.4, vz: 0.0 };
+        apply_post_collision_climb_boost(&mut state, true, false, true, false, false);
+        assert_eq!(state.vy, 0.2);
+
+        state.vy = -0.4;
+        apply_post_collision_climb_boost(&mut state, false, true, false, true, true);
+        assert_eq!(state.vy, 0.2);
+
+        state.vy = -0.4;
+        apply_post_collision_climb_boost(&mut state, false, false, true, false, false);
+        assert_eq!(state.vy, -0.4);
+    }
+
+    #[test]
+    fn powder_snow_boost_requires_the_ability_to_walk_on_it() {
+        let mut state = MotionState { vx: 0.0, vy: -0.4, vz: 0.0 };
+        apply_post_collision_climb_boost(&mut state, true, false, false, true, false);
+        assert_eq!(state.vy, -0.4);
+
+        apply_post_collision_climb_boost(&mut state, true, false, false, true, true);
+        assert_eq!(state.vy, 0.2);
+    }
+
+    #[test]
+    fn unloaded_client_chunk_uses_vanilla_fallback_vertical_velocity() {
+        let mut above_minimum = MotionState { vx: 0.1, vy: 0.7, vz: -0.1 };
+        finish_air_travel_with_environment(
+            &mut above_minimum, 0.08, None, true, false,
+            64.0, -64.0, true, 1.0, 1.0, false,
+        );
+        assert_eq!(above_minimum.vy, -0.1);
+
+        let mut at_minimum = MotionState { vx: 0.1, vy: 0.7, vz: -0.1 };
+        finish_air_travel_with_environment(
+            &mut at_minimum, 0.08, None, true, false,
+            -64.0, -64.0, true, 1.0, 1.0, false,
+        );
+        assert_eq!(at_minimum.vy, 0.0);
+    }
+
+    #[test]
+    fn loaded_client_chunk_still_applies_gravity() {
+        let mut state = MotionState { vx: 0.0, vy: 0.0, vz: 0.0 };
+        finish_air_travel_with_environment(
+            &mut state, 0.08, None, true, true,
+            64.0, -64.0, true, 1.0, 1.0, false,
+        );
+        assert_eq!(state.vy, -0.08);
     }
 
     #[test]
