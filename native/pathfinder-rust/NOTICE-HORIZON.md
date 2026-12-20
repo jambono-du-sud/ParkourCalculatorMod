@@ -3,24 +3,35 @@
 The Rust movement and collision primitives in `src/lib.rs` are limited
 ports/adaptations of Minecraft 26.3 behavior implemented by the Horizon project.
 
-- Project: https://github.com/horizon-rust/horizon
-- Relevant source: `crates/horizon-world/src/living_motion.rs`
-- Relevant source: `crates/horizon-world/src/living_air.rs`
-- Relevant source: `crates/horizon-world/src/player_travel.rs`
-- Relevant source: `crates/horizon-core/src/geometry/trig.rs`
-- Relevant source: `crates/horizon-core/src/geometry/movement.rs`
-- Relevant source: `crates/horizon-core/src/geometry/shape.rs`
-- Upstream license: GNU Lesser General Public License, version 3 or later
-- Upstream copyright: Horizon contributors
+Pinned upstream reference:
+- Repository: https://github.com/horizon-rust/horizon
+- Minecraft version: 26.3
+- Upstream commit: `7ec3f5b46c2cd06bff377e8080bffef3e7edff19`
+- Preserved source tag: `nightly-source/2026-12-13-7ec3f5b`
+
+Relevant upstream files at that pinned commit:
+- `crates/horizon-world/src/living_motion.rs`
+- `crates/horizon-world/src/living_air.rs`
+- `crates/horizon-world/src/player_travel.rs`
+- `crates/horizon-core/src/geometry/trig.rs`
+- `crates/horizon-core/src/geometry/movement.rs`
+- `crates/horizon-core/src/geometry/shape.rs`
+
+Upstream license: GNU Lesser General Public License, version 3 or later.
+Upstream copyright: Horizon contributors.
 
 The port currently covers isolated jump, jump-boost, sprint impulse, gravity,
 Slow Falling gravity, input rotation, friction-influenced speed, climbable
 velocity constraints, post-movement air drag, selected player swimming/flight
-calculations, and axis-ordered collision resolution against rectangular AABBs.
-It does not include Horizon's complete voxel-shape collision engine, step-up
-resolution, world collision collection, fluid simulation, player travel, or
-entity tick engine. Final route verification remains with the Java simulator.
+calculations, axis-ordered collision resolution against rectangular AABBs,
+and a bounded step-up attempt based on AABB top boundaries.
+
+It does not include Horizon's complete voxel-shape collision engine, dynamic
+block collision collection, contextual block shapes, entity collision
+collection, fluids, full player travel, or entity tick engine. Final route
+verification remains with the Java simulator. The Rust movement primitives
+are not yet wired into JNI path simulation.
 
 This project preserves the upstream license notice and provides the
-LGPL-3.0-or-later text in `COPYING.LESSER`. Consult that file and the upstream
-repository when redistributing modified or linked binaries.
+LGPL-3.0-or-later text in `COPYING.LESSER`. Consult that file and the pinned
+upstream source when redistributing modified or linked binaries.
