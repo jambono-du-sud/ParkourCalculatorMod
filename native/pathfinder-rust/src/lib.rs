@@ -140,18 +140,14 @@ pub fn effective_gravity(
     }
 }
 
-/// Entity.applyGravity, using the same finite-delta rule as addDeltaMovement.
+/// Entity.applyGravity writes velocity directly; unlike addDeltaMovement,
+/// it does not discard non-finite gravity values.
 #[inline]
 pub fn apply_gravity(state: &mut MotionState, gravity: f64) {
     if gravity != 0.0 {
-        add_delta_movement(
-            state,
-            MotionDelta {
-                x: 0.0,
-                y: -gravity,
-                z: 0.0,
-            },
-        );
+        state.vx += 0.0;
+        state.vy -= gravity;
+        state.vz += 0.0;
     }
 }
 
@@ -183,38 +179,26 @@ fn sine_table() -> &'static [f32] {
     static SINE: OnceLock<Box<[f32]>> = OnceLock::new();
     const SCALE: f64 = 10430.378350470453;
     SINE.get_or_init(|| {
-        let mut table: Vec<f32> = (0..65536)
+        (0..65536)
             .map(|index| (index as f64 / SCALE).sin() as f32)
-            .collect();
-        table[0] = 0.0;
-        table[16384] = 1.0;
-        table[32768] = 0.0;
-        table[49152] = -1.0;
-        table.into_boxed_slice()
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
     })
 }
 
+/// Minecraft 26.3 Mth.sin: cast the scaled f64 index directly to i64
+/// (truncation toward zero), then mask it into the 65,536-entry table.
 #[inline]
 fn vanilla_sin(angle: f64) -> f32 {
     const SCALE: f64 = 10430.378350470453;
-    let index = if angle >= 0.0 {
-        (angle * SCALE + 0.5) as i64
-    } else {
-        ((-angle) * SCALE + 0.5) as i64
-    };
-    let value = sine_table()[(index & 65535) as usize];
-    if angle >= 0.0 { value } else { -value }
+    sine_table()[((angle * SCALE) as i64 & 65535) as usize]
 }
 
+/// Minecraft 26.3 Mth.cos uses the same truncating lookup with a quarter-turn offset.
 #[inline]
 fn vanilla_cos(angle: f64) -> f32 {
     const SCALE: f64 = 10430.378350470453;
-    let index = if angle >= 0.0 {
-        (angle * SCALE + 16384.0 + 0.5) as i64
-    } else {
-        ((-angle) * SCALE + 16384.0 + 0.5) as i64
-    };
-    sine_table()[(index & 65535) as usize]
+    sine_table()[((angle * SCALE + 16384.0) as i64 & 65535) as usize]
 }
 
 /// Entity.getInputVector: normalize only above unit length, scale, then rotate.
@@ -771,10 +755,37 @@ mod tests {
     }
 
     #[test]
-    fn non_finite_gravity_delta_is_ignored() {
+    fn non_finite_gravity_propagates_through_direct_velocity_write() {
         let mut state = MotionState { vx: 0.0, vy: 1.0, vz: 0.0 };
         apply_gravity(&mut state, f64::NAN);
-        assert_eq!(state.vy, 1.0);
+        assert!(state.vy.is_nan());
+
+        let mut infinite = MotionState { vx: 0.0, vy: 1.0, vz: 0.0 };
+        apply_gravity(&mut infinite, f64::INFINITY);
+        assert_eq!(infinite.vy, f64::NEG_INFINITY);
+    }
+
+    #[test]
+    fn vanilla_26_3_trig_uses_truncating_indices() {
+        const SCALE: f64 = 10430.378350470453;
+        let angle = 0.00005f64;
+        let sine_index = (angle * SCALE) as i64 & 65535;
+        let cosine_index = (angle * SCALE + 16384.0) as i64 & 65535;
+        assert_eq!(vanilla_sin(angle), sine_table()[sine_index as usize]);
+        assert_eq!(vanilla_cos(angle), sine_table()[cosine_index as usize]);
+
+        // This small positive angle scales below 1.0: 26.3 truncates to index
+        // zero, unlike the +0.5 nearest-entry rule in the later 26.4 port.
+        assert_eq!(sine_index, 0);
+        assert_eq!(vanilla_sin(angle), 0.0);
+    }
+
+    #[test]
+    fn vanilla_26_3_negative_trig_uses_java_signed_cast_before_masking() {
+        const SCALE: f64 = 10430.378350470453;
+        let angle = -0.00005f64;
+        let index = (angle * SCALE) as i64 & 65535;
+        assert_eq!(vanilla_sin(angle), sine_table()[index as usize]);
     }
 
     #[test]
