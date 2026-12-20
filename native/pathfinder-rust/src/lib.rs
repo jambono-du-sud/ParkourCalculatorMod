@@ -448,6 +448,154 @@ pub fn player_affected_by_fluids(has_flying_ability: bool) -> bool {
 }
 
 
+/// Fluid category used by the living-fluid travel helpers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TravelFluidTag {
+    Lava,
+    EntityFloatable,
+}
+
+/// Tunable parameters for the post-input fluid travel phase.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FluidTravelValues {
+    pub acceleration: f32,
+    pub horizontal_drag: f64,
+    pub vertical_drag: f64,
+    pub falling_adjustment: bool,
+    pub extra_gravity_factor: f64,
+    pub climb_impulse: Option<f64>,
+}
+
+/// LivingEntity.travelInWater default parameters (before extension hooks).
+pub fn water_travel_values(
+    sprinting: bool,
+    water_slow_down: f32,
+    movement_efficiency: f64,
+    on_ground: bool,
+    movement_speed: f32,
+    dolphins_grace: bool,
+) -> FluidTravelValues {
+    let mut slowdown = if sprinting { 0.9f32 } else { water_slow_down };
+    let mut acceleration = 0.02f32;
+    let mut efficiency = movement_efficiency as f32;
+    if !on_ground {
+        efficiency *= 0.5;
+    }
+    if efficiency > 0.0 {
+        slowdown += (0.54600006f32 - slowdown) * efficiency;
+        acceleration += (movement_speed - acceleration) * efficiency;
+    }
+    if dolphins_grace {
+        slowdown = 0.96;
+    }
+    FluidTravelValues {
+        acceleration,
+        horizontal_drag: f64::from(slowdown),
+        vertical_drag: f64::from(0.8f32),
+        falling_adjustment: true,
+        extra_gravity_factor: 0.0,
+        climb_impulse: Some(0.2),
+    }
+}
+
+/// LivingEntity.travelInLava defaults. Deep lava disables the falling
+/// adjustment and uses stronger vertical drag.
+pub fn lava_travel_values(deep: bool) -> FluidTravelValues {
+    FluidTravelValues {
+        acceleration: 0.02,
+        horizontal_drag: 0.5,
+        vertical_drag: if deep { 0.5 } else { f64::from(0.8f32) },
+        falling_adjustment: !deep,
+        extra_gravity_factor: 0.25,
+        climb_impulse: None,
+    }
+}
+
+/// Fluid travel's small-fall-speed correction. The sprint branch deliberately
+/// skips both the correction and gravity/16 contribution.
+pub fn fluid_falling_adjusted_movement(
+    state: &mut MotionState,
+    gravity: f64,
+    falling: bool,
+    sprinting: bool,
+) {
+    if gravity != 0.0 && !sprinting {
+        if falling
+            && (state.vy - 0.005).abs() >= 0.003
+            && (state.vy - gravity / 16.0).abs() < 0.003
+        {
+            state.vy = -0.003;
+        } else {
+            state.vy -= gravity / 16.0;
+        }
+    }
+}
+
+/// Fluid travel's drag phase, including water's optional ladder impulse.
+pub fn dragged_fluid_velocity(
+    state: &mut MotionState,
+    values: FluidTravelValues,
+    horizontal_collision: bool,
+    on_climbable: bool,
+) {
+    if let Some(impulse) = values.climb_impulse
+        && horizontal_collision
+        && on_climbable
+    {
+        state.vy = impulse;
+    }
+    state.vx *= values.horizontal_drag;
+    state.vy *= values.vertical_drag;
+    state.vz *= values.horizontal_drag;
+}
+
+/// Lava's additional gravity after the normal fluid drag/falling adjustment.
+pub fn add_fluid_extra_gravity(state: &mut MotionState, gravity: f64, factor: f64) {
+    if factor != 0.0 && gravity != 0.0 {
+        state.vx += 0.0;
+        state.vy += -gravity * factor;
+        state.vz += 0.0;
+    }
+}
+
+/// LivingEntity.jumpOutOfFluid. The callback evaluates the free-space probe
+/// at the requested offset from the entity's current position.
+pub fn jump_out_of_fluid(
+    state: &mut MotionState,
+    horizontal_collision: bool,
+    player_y: f64,
+    old_y: f64,
+    mut is_free: impl FnMut(MotionDelta) -> bool,
+) -> bool {
+    if !horizontal_collision {
+        return false;
+    }
+    let probe = MotionDelta {
+        x: state.vx,
+        y: state.vy + f64::from(0.6f32) - player_y + old_y,
+        z: state.vz,
+    };
+    if is_free(probe) {
+        state.vy = f64::from(0.3f32);
+        true
+    } else {
+        false
+    }
+}
+
+/// Vehicle buoyancy while riding a floatable fluid (normally water).
+pub fn float_in_liquid_while_ridden(
+    state: &mut MotionState,
+    is_vehicle: bool,
+    can_float_while_ridden: bool,
+    fluid_height: f64,
+    jump_threshold: f64,
+) {
+    if is_vehicle && can_float_while_ridden && fluid_height > jump_threshold {
+        state.vy += f64::from(0.04f32);
+    }
+}
+
 /// Axis-aligned collision box in world coordinates. Block state shapes can be
 /// decomposed into several boxes; this first resolver accepts that box list.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1407,6 +1555,118 @@ mod tests {
         scale_by_block_speed(&mut state, 0.5);
         assert_eq!(state, MotionState { vx: 0.2, vy: -0.3, vz: 0.4 });
     }
+
+    #[test]
+    fn water_travel_values_blend_speed_and_slowdown_by_efficiency() {
+        let values = water_travel_values(false, 0.8, 0.5, true, 0.1, false);
+        assert_eq!(values.acceleration, 0.06);
+        assert!((values.horizontal_drag - f64::from(0.67300004f32)).abs() < 1.0e-7);
+        assert_eq!(values.vertical_drag, f64::from(0.8f32));
+        assert!(values.falling_adjustment);
+        assert_eq!(values.extra_gravity_factor, 0.0);
+        assert_eq!(values.climb_impulse, Some(0.2));
+
+        let airborne = water_travel_values(false, 0.8, 0.5, false, 0.1, false);
+        assert_eq!(airborne.acceleration, 0.04);
+        let dolphin = water_travel_values(false, 0.8, 0.5, true, 0.1, true);
+        assert_eq!(dolphin.horizontal_drag, 0.96);
+    }
+
+    #[test]
+    fn water_sprinting_starts_with_nine_tenths_drag() {
+        let values = water_travel_values(true, 0.7, 0.0, true, 0.1, false);
+        assert_eq!(values.acceleration, 0.02);
+        assert_eq!(values.horizontal_drag, 0.9);
+    }
+
+    #[test]
+    fn lava_travel_values_distinguish_shallow_and_deep_lava() {
+        let shallow = lava_travel_values(false);
+        assert_eq!(shallow.acceleration, 0.02);
+        assert_eq!(shallow.horizontal_drag, 0.5);
+        assert_eq!(shallow.vertical_drag, f64::from(0.8f32));
+        assert!(shallow.falling_adjustment);
+        assert_eq!(shallow.extra_gravity_factor, 0.25);
+        assert_eq!(shallow.climb_impulse, None);
+
+        let deep = lava_travel_values(true);
+        assert_eq!(deep.vertical_drag, 0.5);
+        assert!(!deep.falling_adjustment);
+    }
+
+    #[test]
+    fn fluid_falling_adjustment_matches_the_gravity_sixteenth_rule() {
+        let mut state = MotionState { vx: 0.0, vy: 0.01, vz: 0.0 };
+        fluid_falling_adjusted_movement(&mut state, 0.16, true, false);
+        assert_eq!(state.vy, -0.003);
+
+        let mut ordinary = MotionState { vx: 0.0, vy: 0.0, vz: 0.0 };
+        fluid_falling_adjusted_movement(&mut ordinary, 0.08, false, false);
+        assert_eq!(ordinary.vy, -0.005);
+
+        let mut sprinting = MotionState { vx: 0.0, vy: 0.01, vz: 0.0 };
+        fluid_falling_adjusted_movement(&mut sprinting, 0.16, true, true);
+        assert_eq!(sprinting.vy, 0.01);
+    }
+
+    #[test]
+    fn water_drag_applies_climb_impulse_before_vertical_drag() {
+        let values = water_travel_values(false, 0.8, 0.0, true, 0.1, false);
+        let mut state = MotionState { vx: 0.2, vy: -0.5, vz: -0.4 };
+        dragged_fluid_velocity(&mut state, values, true, true);
+        assert!((state.vy - 0.16).abs() < 1.0e-12);
+        assert!((state.vx - 0.2 * 0.8).abs() < 1.0e-12);
+        assert!((state.vz + 0.4 * 0.8).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn fluid_drag_does_not_apply_climb_impulse_without_both_conditions() {
+        let values = water_travel_values(false, 0.8, 0.0, true, 0.1, false);
+        let mut state = MotionState { vx: 0.0, vy: -0.5, vz: 0.0 };
+        dragged_fluid_velocity(&mut state, values, false, true);
+        assert_eq!(state.vy, -0.4);
+    }
+
+    #[test]
+    fn lava_extra_gravity_is_applied_after_normal_fluid_motion() {
+        let mut state = MotionState { vx: 0.2, vy: 0.0, vz: -0.2 };
+        add_fluid_extra_gravity(&mut state, 0.08, 0.25);
+        assert_eq!(state.vy, -0.02);
+        assert_eq!(state.vx, 0.2);
+        assert_eq!(state.vz, -0.2);
+    }
+
+    #[test]
+    fn jump_out_of_fluid_requires_a_horizontal_collision_and_free_probe() {
+        let mut state = MotionState { vx: 0.1, vy: -0.2, vz: 0.3 };
+        let mut seen = None;
+        let jumped = jump_out_of_fluid(&mut state, true, 64.0, 63.5, |probe| {
+            seen = Some(probe);
+            true
+        });
+        assert!(jumped);
+        assert_eq!(state.vy, f64::from(0.3f32));
+        assert_eq!(seen, Some(MotionDelta { x: 0.1, y: -0.1, z: 0.3 }));
+
+        let mut blocked = MotionState { vx: 0.1, vy: -0.2, vz: 0.3 };
+        assert!(!jump_out_of_fluid(&mut blocked, true, 64.0, 63.5, |_| false));
+        assert_eq!(blocked.vy, -0.2);
+    }
+
+    #[test]
+    fn ridden_vehicle_floats_only_above_the_fluid_threshold() {
+        let mut state = MotionState::default();
+        float_in_liquid_while_ridden(&mut state, true, true, 0.9, 0.8);
+        assert_eq!(state.vy, f64::from(0.04f32));
+
+        float_in_liquid_while_ridden(&mut state, true, true, 0.8, 0.8);
+        assert_eq!(state.vy, f64::from(0.04f32));
+
+        float_in_liquid_while_ridden(&mut state, false, true, 1.0, 0.8);
+        float_in_liquid_while_ridden(&mut state, true, false, 1.0, 0.8);
+        assert_eq!(state.vy, f64::from(0.04f32));
+    }
+
 
     #[test]
     fn default_flying_speed_matches_living_entity() {
