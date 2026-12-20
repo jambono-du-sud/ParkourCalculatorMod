@@ -34,7 +34,8 @@ correction and exit impulses, and ridden-vehicle buoyancy.
 
 The predictor requires the caller to supply world-dependent values and
 rectangular collision boxes; it does not query Minecraft's world itself. It is
-not yet wired into JNI path simulation. The full VoxelShape geometry/semantics,
+exposed through the optional JNI `RustPhysicsShadow` diagnostic API, but is
+not wired into live SimulatorEntity ticks or Pathfinder search. The full VoxelShape geometry/semantics,
 vanilla block and entity collision collectors, contextual block shapes,
 complete fluid simulation, complete player travel orchestration, world
 callbacks and full entity tick are not included. Final route verification
