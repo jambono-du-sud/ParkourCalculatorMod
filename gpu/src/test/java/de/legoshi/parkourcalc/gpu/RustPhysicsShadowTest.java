@@ -73,9 +73,11 @@ public final class RustPhysicsShadowTest {
         assertEquals(RustPhysicsShadow.RESULT_LENGTH, result.length);
         assertEquals(0.0, result[RustPhysicsShadow.RESULT_VX], 1.0e-12);
         assertEquals(-0.08 * (double) 0.98f, result[RustPhysicsShadow.RESULT_VY], 1.0e-10);
-        assertEquals(0.02 * (double) 0.91f, result[RustPhysicsShadow.RESULT_VZ], 1.0e-10);
-        assertEquals(0.02, result[RustPhysicsShadow.RESULT_REQUESTED_Z], 1.0e-12);
-        assertEquals(0.02, result[RustPhysicsShadow.RESULT_RESOLVED_Z], 1.0e-12);
+        double vanillaAirSpeed = (double) 0.02f;
+        assertEquals(vanillaAirSpeed * (double) 0.91f,
+                result[RustPhysicsShadow.RESULT_VZ], 1.0e-12);
+        assertEquals(vanillaAirSpeed, result[RustPhysicsShadow.RESULT_REQUESTED_Z], 0.0);
+        assertEquals(vanillaAirSpeed, result[RustPhysicsShadow.RESULT_RESOLVED_Z], 0.0);
         assertEquals(0.0, result[RustPhysicsShadow.RESULT_HORIZONTAL_COLLISION], 0.0);
         assertEquals(0.0, result[RustPhysicsShadow.RESULT_VERTICAL_COLLISION], 0.0);
     }
