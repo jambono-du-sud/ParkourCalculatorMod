@@ -577,9 +577,6 @@ pub fn resolve_aabb_movement(
 }
 
 
-/// Horizon-style step-up decision for a list of world-space rectangular
-/// collision boxes. This uses the same candidate-height rule as its geometry
-/// engine, limited to AABB box boundaries; it does not collect world shapes.
 /// Step-aware AABB movement with a collision provider queried for each
 /// swept region. The provider should return world-space boxes intersecting
 /// the supplied bounds, in deterministic order for each query.
