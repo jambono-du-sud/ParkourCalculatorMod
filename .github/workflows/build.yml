@@ -43,13 +43,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: run Rust Pathfinder tests
         run: cargo test --manifest-path native/pathfinder-rust/Cargo.toml --release
-      - name: test Rust JNI shadow bridge
-        run: ./gradlew :gpu:test -Dorg.gradle.java.home="$JAVA_HOME"
       - name: setup gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           validate-wrappers: true
           cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
+      - name: test Rust JNI shadow bridge
+        run: ./gradlew :gpu:test -Dorg.gradle.java.home="$JAVA_HOME"
       - name: cache minecraft toolchains
         uses: actions/cache@v4
         with:
