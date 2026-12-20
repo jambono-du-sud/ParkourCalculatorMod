@@ -1785,11 +1785,11 @@ mod tests {
             velocity
         });
 
-        assert_eq!(state.vx, -0.32);
+        assert!((state.vx - (-0.4f64 * 0.8f64)).abs() < 1.0e-15);
         assert_eq!(state.vy, -0.2);
         assert_eq!(state.vz, -0.6);
         assert!(result.emitted);
-        assert_eq!(result.bounce, 0.8);
+        assert_eq!(result.bounce, f64::from(0.8f32));
         assert!(called);
     }
 
@@ -1821,7 +1821,7 @@ mod tests {
         input.block_bounciness = 1.2;
 
         let result = restitute_movement(&mut state, input, |velocity| velocity);
-        assert_eq!(result.bounce, 1.2);
+        assert_eq!(result.bounce, f64::from(1.2f32));
         assert!(state.vy > 1.0);
     }
 
@@ -1909,7 +1909,7 @@ mod tests {
 
         assert!(result.emitted);
         assert_eq!(calls, 1);
-        assert_eq!(state.vx, -0.16);
+        assert!((state.vx - (-0.4f64 * 0.8f64 * 0.5)).abs() < 1.0e-15);
         assert_eq!(state.vy, 0.123);
     }
 
