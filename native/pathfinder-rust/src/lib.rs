@@ -235,7 +235,11 @@ pub fn input_vector(input: MotionDelta, speed: f32, yaw_degrees: f32) -> MotionD
 /// vector is dropped as one delta, rather than partially updating velocity.
 pub fn move_relative(state: &mut MotionState, input: MotionDelta, speed: f32, yaw: f32) {
     let delta = input_vector(input, speed, yaw);
-    add_delta_movement(state, delta);
+    // LivingAirWorld.move_relative writes the summed velocity directly;
+    // unlike jump sprint impulse, it does not use addDeltaMovement's filter.
+    state.vx += delta.x;
+    state.vy += delta.y;
+    state.vz += delta.z;
 }
 
 /// LivingEntity.frictionInfluencedSpeed.
@@ -393,7 +397,11 @@ pub fn apply_swimming_vertical_steering(
     let should_apply = look_y <= 0.0 || jumping || fluid_at_head;
     if should_apply {
         let delta_y = (look_y - state.vy) * scale;
-        add_delta_movement(state, MotionDelta { x: 0.0, y: delta_y, z: 0.0 });
+        // Player.travel sets the new velocity directly, without the
+        // addDeltaMovement finite-delta guard.
+        state.vx += 0.0;
+        state.vy += delta_y;
+        state.vz += 0.0;
     }
 }
 
@@ -942,6 +950,18 @@ mod tests {
         assert_eq!(result, MotionDelta::default());
         assert_eq!(result.x.to_bits(), 0.0f64.to_bits());
     }
+    #[test]
+    fn move_relative_propagates_non_finite_input_like_horizon() {
+        let mut state = MotionState { vx: 0.0, vy: 0.0, vz: 0.0 };
+        move_relative(
+            &mut state,
+            MotionDelta { x: f64::NAN, y: 0.0, z: 0.0 },
+            0.1,
+            0.0,
+        );
+        assert!(state.vx.is_nan());
+    }
+
 
     #[test]
     fn relative_movement_adds_to_existing_velocity() {
@@ -1095,6 +1115,13 @@ mod tests {
         apply_swimming_vertical_steering(&mut looking_up_with_fluid, 0.5, false, true);
         assert!((looking_up_with_fluid.vy - 0.5 * 0.06).abs() < 1.0e-12);
     }
+    #[test]
+    fn swimming_steering_uses_direct_velocity_write_for_non_finite_input() {
+        let mut state = MotionState { vx: 0.0, vy: 0.0, vz: 0.0 };
+        apply_swimming_vertical_steering(&mut state, f64::INFINITY, true, false);
+        assert!(state.vy.is_infinite());
+    }
+
 
     #[test]
     fn jumping_enables_swimming_steering_even_when_looking_up() {
