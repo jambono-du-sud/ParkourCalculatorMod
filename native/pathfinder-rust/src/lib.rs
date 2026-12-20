@@ -1242,15 +1242,15 @@ pub extern "system" fn Java_de_legoshi_parkourcalc_gpu_RustPhysicsShadow_simulat
     options_array: jdoubleArray,
     collision_array: jdoubleArray,
 ) -> jdoubleArray {
-    let state_values = match read_java_double_array(&mut env, &state_array) {
+    let state_values = match read_java_double_array(&mut env, state_array) {
         Ok(values) => values,
         Err(_) => return std::ptr::null_mut(),
     };
-    let option_values = match read_java_double_array(&mut env, &options_array) {
+    let option_values = match read_java_double_array(&mut env, options_array) {
         Ok(values) => values,
         Err(_) => return std::ptr::null_mut(),
     };
-    let collision_values = match read_java_double_array(&mut env, &collision_array) {
+    let collision_values = match read_java_double_array(&mut env, collision_array) {
         Ok(values) => values,
         Err(_) => return std::ptr::null_mut(),
     };
@@ -1370,7 +1370,7 @@ pub extern "system" fn Java_de_legoshi_parkourcalc_gpu_RustPhysicsShadow_simulat
         Ok(array) => array,
         Err(_) => return std::ptr::null_mut(),
     };
-    if env.set_double_array_region(&output_array, 0, &output_values).is_err() {
+    if env.set_double_array_region(output_array, 0, &output_values).is_err() {
         return std::ptr::null_mut();
     }
     output_array
