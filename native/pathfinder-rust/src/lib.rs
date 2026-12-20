@@ -104,13 +104,14 @@ pub fn jump_from_ground(
         // Horizon uses its native trigonometric helper after multiplying the
         // float yaw by DEG_TO_RAD. f64 sin/cos here retain the same equations;
         // last-bit lookup-table parity is covered by future client fixtures.
-        let angle = f64::from(yaw_degrees * (std::f32::consts::PI / 180.0));
+        let degree_to_radian = f32::from_bits(0x3c8e_fa35);
+        let angle = f64::from(yaw_degrees * degree_to_radian);
         add_delta_movement(
             state,
             MotionDelta {
-                x: -angle.sin() * 0.2,
+                x: -f64::from(vanilla_sin(angle)) * 0.2,
                 y: 0.0,
-                z: angle.cos() * 0.2,
+                z: f64::from(vanilla_cos(angle)) * 0.2,
             },
         );
     }
@@ -199,7 +200,7 @@ fn vanilla_sin(angle: f64) -> f32 {
     let index = if angle >= 0.0 {
         (angle * SCALE + 0.5) as i64
     } else {
-        -(((-angle) * SCALE + 0.5) as i64)
+        ((-angle) * SCALE + 0.5) as i64
     };
     let value = sine_table()[(index & 65535) as usize];
     if angle >= 0.0 { value } else { -value }
@@ -455,6 +456,22 @@ mod tests {
         let turned = input_vector(MotionDelta { x: 0.0, y: 0.0, z: 1.0 }, 1.0, 90.0);
         assert!((turned.x + 1.0).abs() < 1.0e-6);
         assert!(turned.z.abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn negative_yaw_uses_the_mirrored_sine_table_entry() {
+        let positive = input_vector(
+            MotionDelta { x: 0.0, y: 0.0, z: 1.0 },
+            1.0,
+            90.0,
+        );
+        let negative = input_vector(
+            MotionDelta { x: 0.0, y: 0.0, z: 1.0 },
+            1.0,
+            -90.0,
+        );
+        assert!((positive.x + negative.x).abs() < 1.0e-6);
+        assert!((positive.z - negative.z).abs() < 1.0e-6);
     }
 
     #[test]
