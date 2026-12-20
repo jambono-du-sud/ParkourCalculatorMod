@@ -797,15 +797,19 @@ public final class PathfinderController {
 
         @Override
         public int hashCode() {
-            int result = Long.valueOf(a).hashCode();
-            result = 31 * result + Long.valueOf(b).hashCode();
-            result = 31 * result + Long.valueOf(c).hashCode();
-            result = 31 * result + Long.valueOf(d).hashCode();
-            result = 31 * result + Long.valueOf(e).hashCode();
-            result = 31 * result + Long.valueOf(f).hashCode();
-            result = 31 * result + Long.valueOf(g).hashCode();
-            result = 31 * result + Long.valueOf(h).hashCode();
+            int result = hashLong(a);
+            result = 31 * result + hashLong(b);
+            result = 31 * result + hashLong(c);
+            result = 31 * result + hashLong(d);
+            result = 31 * result + hashLong(e);
+            result = 31 * result + hashLong(f);
+            result = 31 * result + hashLong(g);
+            result = 31 * result + hashLong(h);
             return 31 * result + flags;
+        }
+
+        private static int hashLong(long value) {
+            return (int) (value ^ (value >>> 32));
         }
     }
 
