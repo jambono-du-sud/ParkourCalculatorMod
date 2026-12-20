@@ -22,10 +22,11 @@ public final class RustPhysicsShadowTest {
         }
 
         try {
-            RustPhysicsShadow.predictDryAirTick(new double[9], new double[40], new double[5]);
-            fail("Expected incomplete collision box to be rejected");
+            RustPhysicsShadow.predictDryAirTick(
+                    new double[9], new double[40], new double[0], new double[5]);
+            fail("Expected incomplete step collision box to be rejected");
         } catch (IllegalArgumentException expected) {
-            assertTrue(expected.getMessage().contains("collisionBoxes"));
+            assertTrue(expected.getMessage().contains("stepCollisionBoxes"));
         }
     }
 
@@ -66,7 +67,7 @@ public final class RustPhysicsShadowTest {
         options[35] = 0.0;      // entity bounciness
         options[38] = 0.0;      // block bounciness
         options[39] = 1.0;      // living entity
-        double[] result = RustPhysicsShadow.predictDryAirTick(state, options, new double[0]);
+        double[] result = RustPhysicsShadow.predictDryAirTick(state, options, new double[0], new double[0]);
 
         assertNotNull(result);
         assertEquals(RustPhysicsShadow.RESULT_LENGTH, result.length);
