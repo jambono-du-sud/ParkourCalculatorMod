@@ -1062,6 +1062,8 @@ pub struct DryAirTickResult {
     pub resolved_movement: MotionDelta,
     pub collisions: MovementCollisionFlags,
     pub restitution: MovementRestitutionResult,
+    /// Entity.handleOnClimbable resets fall distance whenever the entity climbs.
+    pub reset_fall_distance: bool,
     pub friction: f32,
     pub movement_speed: f32,
 }
@@ -1152,7 +1154,7 @@ pub fn simulate_dry_air_tick<E>(
                 input.gravity_attribute,
                 input.slow_falling,
             ),
-            air_drag: air_drag(false, input.air_drag_modifier),
+            air_drag: air_drag(input.omnidirectional_air_mover, input.air_drag_modifier),
         },
         |velocity| bounce_on(velocity),
     );
@@ -1193,6 +1195,7 @@ pub fn simulate_dry_air_tick<E>(
         resolved_movement,
         collisions,
         restitution,
+        reset_fall_distance: input.on_climbable,
         friction,
         movement_speed,
     })
@@ -2103,6 +2106,50 @@ mod tests {
         assert!((result.resolved_movement.x - 1.0).abs() < 1.0e-12);
         assert!((result.resolved_movement.y - 0.5).abs() < 1.0e-12);
         assert!(!result.collisions.horizontal);
+    }
+
+    #[test]
+    fn dry_air_tick_uses_omnidirectional_air_drag_for_vertical_restitution() {
+        let mut input = dry_air_tick_input();
+        input.omnidirectional_air_mover = true;
+        input.entity_bounciness = 0.8;
+        input.block_bounciness = 0.8;
+        let moving = AxisAlignedBox::new([-0.3, 0.0, -0.3], [0.3, 1.8, 0.3]);
+        let floor = AxisAlignedBox::new([-1.0, -1.0, -1.0], [1.0, 0.0, 1.0]);
+
+        let result = simulate_dry_air_tick(
+            MotionState { vx: 0.0, vy: -1.0, vz: 0.0 },
+            moving,
+            input,
+            |_| Ok::<_, ()>(vec![floor]),
+            |velocity| velocity,
+        )
+        .unwrap();
+
+        assert!(result.collisions.vertical);
+        assert!(result.collisions.below);
+        assert!(result.restitution.emitted);
+        // Vertical bounce is resolved first, then gravity, then omni .91 drag.
+        let expected = ((-1.0 * 0.0 + 1.0) * 0.8 - 0.08) * f64::from(0.91f32);
+        assert!((result.velocity.vy - expected).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn dry_air_tick_reports_climb_fall_distance_reset() {
+        let mut input = dry_air_tick_input();
+        input.on_climbable = true;
+        input.suppressing_ladder_slide = true;
+        let result = simulate_dry_air_tick(
+            MotionState { vx: 0.0, vy: -0.4, vz: 0.0 },
+            player_box(),
+            input,
+            |_| Ok::<_, ()>(Vec::new()),
+            |velocity| velocity,
+        )
+        .unwrap();
+
+        assert!(result.reset_fall_distance);
+        assert_eq!(result.requested_movement.vy, 0.0);
     }
 
     #[test]
