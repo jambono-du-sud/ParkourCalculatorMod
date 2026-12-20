@@ -559,6 +559,70 @@ pub fn resolve_aabb_movement(
     }
 }
 
+
+/// Horizon-style step-up decision for a list of world-space rectangular
+/// collision boxes. This uses the same candidate-height rule as its geometry
+/// engine, limited to AABB box boundaries; it does not collect world shapes.
+pub fn resolve_aabb_movement_with_step(
+    movement: MotionDelta,
+    moving_box: AxisAlignedBox,
+    obstacles: &[AxisAlignedBox],
+    max_step: f32,
+    on_ground: bool,
+) -> MotionDelta {
+    let resolved = resolve_aabb_movement(movement, moving_box, obstacles);
+    let landed = movement.y != resolved.y && movement.y < 0.0;
+    if max_step <= 0.0
+        || !(landed || on_ground)
+        || (movement.x == resolved.x && movement.z == resolved.z)
+    {
+        return resolved;
+    }
+
+    let step_box = if landed {
+        moving_box.translated([0.0, resolved.y, 0.0])
+    } else {
+        moving_box
+    };
+    let current_y = if landed { resolved.y as f32 } else { 0.0f32 };
+    let mut heights = Vec::<f32>::new();
+    for obstacle in obstacles {
+        for boundary in [obstacle.min[1], obstacle.max[1]] {
+            let height = (boundary - step_box.min[1]) as f32;
+            if height < 0.0 || height == current_y || height > max_step {
+                continue;
+            }
+            if !heights.iter().any(|existing| existing.to_bits() == height.to_bits()) {
+                heights.push(height);
+            }
+        }
+    }
+    heights.sort_unstable_by(f32::total_cmp);
+
+    for height in heights {
+        let candidate = resolve_aabb_movement(
+            MotionDelta {
+                x: movement.x,
+                y: f64::from(height),
+                z: movement.z,
+            },
+            step_box,
+            obstacles,
+        );
+        let candidate_distance = candidate.x * candidate.x + candidate.z * candidate.z;
+        let resolved_distance = resolved.x * resolved.x + resolved.z * resolved.z;
+        if candidate_distance > resolved_distance {
+            let vertical_adjustment = moving_box.min[1] - step_box.min[1];
+            return MotionDelta {
+                x: candidate.x,
+                y: candidate.y - vertical_adjustment,
+                z: candidate.z,
+            };
+        }
+    }
+    resolved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -927,6 +991,44 @@ mod tests {
         assert_eq!(result.x.to_bits(), requested.x.to_bits());
         assert_eq!(result.y.to_bits(), requested.y.to_bits());
         assert_eq!(result.z.to_bits(), requested.z.to_bits());
+    }
+
+    #[test]
+    fn step_up_can_clear_a_half_block_slab() {
+        let player = AxisAlignedBox::new([-0.8, 0.0, 0.2], [-0.2, 1.8, 0.8]);
+        let slab = AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 0.5, 1.0]);
+        let movement = MotionDelta { x: 1.0, y: 0.0, z: 0.0 };
+
+        let without_step = resolve_aabb_movement(movement, player, &[slab]);
+        assert!((without_step.x - 0.2).abs() < 1.0e-12);
+
+        let with_step =
+            resolve_aabb_movement_with_step(movement, player, &[slab], 0.6, true);
+        assert!((with_step.x - 1.0).abs() < 1.0e-12);
+        assert!((with_step.y - 0.5).abs() < 1.0e-12);
+        assert_eq!(with_step.z, 0.0);
+    }
+
+    #[test]
+    fn step_up_is_not_attempted_when_airborne_without_landing() {
+        let player = AxisAlignedBox::new([-0.8, 2.0, 0.2], [-0.2, 3.8, 0.8]);
+        let slab = AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 0.5, 1.0]);
+        let movement = MotionDelta { x: 1.0, y: 0.0, z: 0.0 };
+        let result =
+            resolve_aabb_movement_with_step(movement, player, &[slab], 0.6, false);
+        assert_eq!(result.x, 1.0);
+        assert_eq!(result.y, 0.0);
+    }
+
+    #[test]
+    fn step_up_respects_maximum_step_height() {
+        let player = AxisAlignedBox::new([-0.8, 0.0, 0.2], [-0.2, 1.8, 0.8]);
+        let high_block = AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 0.75, 1.0]);
+        let movement = MotionDelta { x: 1.0, y: 0.0, z: 0.0 };
+        let result =
+            resolve_aabb_movement_with_step(movement, player, &[high_block], 0.6, true);
+        assert!((result.x - 0.2).abs() < 1.0e-12);
+        assert_eq!(result.y, 0.0);
     }
 
     #[test]
