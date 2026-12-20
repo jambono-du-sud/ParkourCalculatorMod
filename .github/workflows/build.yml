@@ -17,6 +17,13 @@ on:
       - main
       - dev
 
+# Keep only the newest CI run for a given pull request or branch. The Rust
+# physics branch is developed in small commits; cancelling stale matrix runs
+# prevents old 28-job builds from starving validation of the branch head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   loaders:
     runs-on: ubuntu-24.04
@@ -32,11 +39,17 @@ jobs:
           java-version: |
             8
             21
+      - name: setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: run Rust Pathfinder tests
+        run: cargo test --manifest-path native/pathfinder-rust/Cargo.toml --release
       - name: setup gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           validate-wrappers: true
           cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
+      - name: test Rust JNI shadow bridge
+        run: ./gradlew :gpu:test -Dorg.gradle.java.home="$JAVA_HOME"
       - name: cache minecraft toolchains
         uses: actions/cache@v4
         with:
