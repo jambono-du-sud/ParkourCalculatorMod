@@ -405,6 +405,163 @@ pub fn player_affected_by_fluids(has_flying_ability: bool) -> bool {
     !has_flying_ability
 }
 
+
+/// Axis-aligned collision box in world coordinates. Block state shapes can be
+/// decomposed into several boxes; this first resolver accepts that box list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AxisAlignedBox {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+impl AxisAlignedBox {
+    pub const fn new(min: [f64; 3], max: [f64; 3]) -> Self {
+        Self { min, max }
+    }
+
+    #[inline]
+    pub fn translated(self, delta: [f64; 3]) -> Self {
+        Self {
+            min: [
+                self.min[0] + delta[0],
+                self.min[1] + delta[1],
+                self.min[2] + delta[2],
+            ],
+            max: [
+                self.max[0] + delta[0],
+                self.max[1] + delta[1],
+                self.max[2] + delta[2],
+            ],
+        }
+    }
+}
+
+const COLLISION_EPSILON: f64 = 1.0e-7;
+
+#[inline]
+fn java_min(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a == b {
+        if a == 0.0 && (a.is_sign_negative() || b.is_sign_negative()) {
+            -0.0
+        } else {
+            a
+        }
+    } else if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+#[inline]
+fn java_max(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a == b {
+        if a == 0.0 && (!a.is_sign_negative() || !b.is_sign_negative()) {
+            0.0
+        } else {
+            a
+        }
+    } else if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+/// Single AABB equivalent of Horizon VoxelShape's single-box axis clip.
+fn clip_aabb_axis(
+    axis: usize,
+    moving: AxisAlignedBox,
+    obstacle: AxisAlignedBox,
+    amount: f64,
+) -> f64 {
+    if amount.abs() < COLLISION_EPSILON {
+        return 0.0;
+    }
+    let p = (axis + 1) % 3;
+    let q = (axis + 2) % 3;
+
+    // The overlap is strict after applying the native collision epsilon.
+    if !(moving.min[p] + COLLISION_EPSILON < obstacle.max[p])
+        || moving.max[p] - COLLISION_EPSILON < obstacle.min[p]
+    {
+        return amount;
+    }
+    if !(moving.min[q] + COLLISION_EPSILON < obstacle.max[q])
+        || moving.max[q] - COLLISION_EPSILON < obstacle.min[q]
+    {
+        return amount;
+    }
+
+    if amount > 0.0 {
+        let moving_max = moving.max[axis] - COLLISION_EPSILON;
+        if moving_max < obstacle.min[axis] && moving_max < obstacle.max[axis] {
+            let distance = obstacle.min[axis] - moving.max[axis] - COLLISION_EPSILON;
+            // Undo the epsilon used only for the early comparison: Minecraft
+            // measures the final offset from the unmodified AABB face.
+            let distance = distance + COLLISION_EPSILON;
+            if distance >= -COLLISION_EPSILON {
+                return java_min(amount, distance);
+            }
+        }
+    } else if amount < 0.0
+        && !(moving.min[axis] + COLLISION_EPSILON < obstacle.max[axis])
+    {
+        let distance = obstacle.max[axis] - moving.min[axis];
+        if distance <= COLLISION_EPSILON {
+            return java_max(amount, distance);
+        }
+    }
+    amount
+}
+
+/// Resolve movement against an ordered list of world-space rectangular
+/// collision boxes using Horizon's Y-first, larger-horizontal-axis-first order.
+/// This does not collect world shapes or attempt step-up; the caller owns those.
+pub fn resolve_aabb_movement(
+    movement: MotionDelta,
+    moving_box: AxisAlignedBox,
+    obstacles: &[AxisAlignedBox],
+) -> MotionDelta {
+    if obstacles.is_empty() {
+        return movement;
+    }
+
+    let mut resolved = [0.0f64; 3];
+    let axes = if movement.x.abs() < movement.z.abs() {
+        [1usize, 2usize, 0usize] // Y, Z, X
+    } else {
+        [1usize, 0usize, 2usize] // Y, X, Z
+    };
+    let requested = [movement.x, movement.y, movement.z];
+
+    for axis in axes {
+        let mut amount = requested[axis];
+        if amount == 0.0 {
+            continue;
+        }
+        let moved_box = moving_box.translated(resolved);
+        for obstacle in obstacles {
+            if amount.abs() < COLLISION_EPSILON {
+                amount = 0.0;
+                break;
+            }
+            amount = clip_aabb_axis(axis, moved_box, *obstacle, amount);
+        }
+        resolved[axis] = amount;
+    }
+
+    MotionDelta {
+        x: resolved[0],
+        y: resolved[1],
+        z: resolved[2],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -701,6 +858,78 @@ mod tests {
         assert_eq!(state.vy, 0.04f32 as f64);
         swim_vertical(&mut state, false);
         assert_eq!(state.vy, 0.0);
+    }
+
+    #[test]
+    fn aabb_collision_stops_at_full_block_face() {
+        let player = AxisAlignedBox::new([-0.6, 0.0, 0.2], [-0.2, 1.8, 0.8]);
+        let wall = AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+        let result = resolve_aabb_movement(
+            MotionDelta { x: 1.0, y: 0.0, z: 0.0 },
+            player,
+            &[wall],
+        );
+        assert!((result.x - 0.2).abs() < 1.0e-12);
+        assert_eq!(result.y, 0.0);
+        assert_eq!(result.z, 0.0);
+    }
+
+    #[test]
+    fn aabb_collision_slides_along_wall_without_losing_parallel_motion() {
+        let player = AxisAlignedBox::new([-0.6, 0.0, 0.2], [-0.2, 1.8, 0.8]);
+        let wall = AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+        let result = resolve_aabb_movement(
+            MotionDelta { x: 1.0, y: 0.0, z: 0.1 },
+            player,
+            &[wall],
+        );
+        assert!((result.x - 0.2).abs() < 1.0e-12);
+        assert!((result.z - 0.1).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn aabb_collision_supports_partial_height_slab() {
+        let player = AxisAlignedBox::new([0.1, 0.6, 0.1], [0.9, 2.4, 0.9]);
+        let slab = AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 0.5, 1.0]);
+        let result = resolve_aabb_movement(
+            MotionDelta { x: 0.0, y: -1.0, z: 0.0 },
+            player,
+            &[slab],
+        );
+        assert!((result.y + 0.1).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn aabb_collision_uses_y_first_then_larger_horizontal_component() {
+        let player = AxisAlignedBox::new([-0.5, 0.0, -0.5], [0.5, 1.0, 0.5]);
+        let obstacles = [
+            AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        ];
+        let result = resolve_aabb_movement(
+            MotionDelta { x: 1.0, y: 0.0, z: 0.25 },
+            player,
+            &obstacles,
+        );
+        assert_eq!(result.x, 0.0);
+        assert_eq!(result.z, 0.25);
+    }
+
+    #[test]
+    fn aabb_collision_keeps_requested_movement_when_boxes_do_not_overlap() {
+        let player = AxisAlignedBox::new([0.0, 0.0, 0.0], [0.6, 1.8, 0.6]);
+        let far_wall = AxisAlignedBox::new([4.0, 0.0, 0.0], [5.0, 1.0, 1.0]);
+        let requested = MotionDelta { x: 0.2, y: 0.0, z: 0.1 };
+        assert_eq!(resolve_aabb_movement(requested, player, &[far_wall]), requested);
+    }
+
+    #[test]
+    fn aabb_collision_no_obstacles_is_bit_preserving() {
+        let requested = MotionDelta { x: -0.0, y: 0.0, z: -0.0 };
+        let player = AxisAlignedBox::new([0.0; 3], [1.0; 3]);
+        let result = resolve_aabb_movement(requested, player, &[]);
+        assert_eq!(result.x.to_bits(), requested.x.to_bits());
+        assert_eq!(result.y.to_bits(), requested.y.to_bits());
+        assert_eq!(result.z.to_bits(), requested.z.to_bits());
     }
 
     #[test]
