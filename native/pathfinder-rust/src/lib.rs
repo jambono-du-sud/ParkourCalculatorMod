@@ -1240,7 +1240,8 @@ pub extern "system" fn Java_de_legoshi_parkourcalc_gpu_RustPhysicsShadow_simulat
     _class: JClass<'_>,
     state_array: jdoubleArray,
     options_array: jdoubleArray,
-    collision_array: jdoubleArray,
+    initial_collision_array: jdoubleArray,
+    step_collision_array: jdoubleArray,
 ) -> jdoubleArray {
     let state_values = match read_java_double_array(&mut env, state_array) {
         Ok(values) => values,
@@ -1250,7 +1251,11 @@ pub extern "system" fn Java_de_legoshi_parkourcalc_gpu_RustPhysicsShadow_simulat
         Ok(values) => values,
         Err(_) => return std::ptr::null_mut(),
     };
-    let collision_values = match read_java_double_array(&mut env, collision_array) {
+    let initial_collision_values = match read_java_double_array(&mut env, initial_collision_array) {
+        Ok(values) => values,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let step_collision_values = match read_java_double_array(&mut env, step_collision_array) {
         Ok(values) => values,
         Err(_) => return std::ptr::null_mut(),
     };
@@ -1269,7 +1274,7 @@ pub extern "system" fn Java_de_legoshi_parkourcalc_gpu_RustPhysicsShadow_simulat
         );
         return std::ptr::null_mut();
     }
-    if collision_values.len() % 6 != 0 {
+    if initial_collision_values.len() % 6 != 0 || step_collision_values.len() % 6 != 0 {
         let _ = env.throw_new(
             "java/lang/IllegalArgumentException",
             "RustPhysicsShadow collision boxes must be groups of 6 doubles",
@@ -1328,16 +1333,29 @@ pub extern "system" fn Java_de_legoshi_parkourcalc_gpu_RustPhysicsShadow_simulat
         living_entity: jni_flag(o[39]),
     };
 
-    let obstacles: Vec<AxisAlignedBox> = collision_values
+    let initial_obstacles: Vec<AxisAlignedBox> = initial_collision_values
+        .chunks_exact(6)
+        .map(|b| AxisAlignedBox::new([b[0], b[1], b[2]], [b[3], b[4], b[5]]))
+        .collect();
+    let step_obstacles: Vec<AxisAlignedBox> = step_collision_values
         .chunks_exact(6)
         .map(|b| AxisAlignedBox::new([b[0], b[1], b[2]], [b[3], b[4], b[5]]))
         .collect();
 
+    let mut query_index = 0usize;
     let result = match simulate_dry_air_tick(
         state,
         moving_box,
         input,
-        |_| Ok::<_, ()>(obstacles.clone()),
+        |_| {
+            let selected = if query_index == 0 {
+                &initial_obstacles
+            } else {
+                &step_obstacles
+            };
+            query_index += 1;
+            Ok::<_, ()>(selected.clone())
+        },
         |velocity| velocity,
     ) {
         Ok(result) => result,
