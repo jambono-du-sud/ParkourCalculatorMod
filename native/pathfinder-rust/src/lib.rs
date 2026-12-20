@@ -2113,7 +2113,7 @@ mod tests {
         let mut input = dry_air_tick_input();
         input.omnidirectional_air_mover = true;
         input.entity_bounciness = 0.8;
-        input.block_bounciness = 0.8;
+        input.block_bounciness = 0.0;
         let moving = AxisAlignedBox::new([-0.3, 0.0, -0.3], [0.3, 1.8, 0.3]);
         let floor = AxisAlignedBox::new([-1.0, -1.0, -1.0], [1.0, 0.0, 1.0]);
 
