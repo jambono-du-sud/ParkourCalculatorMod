@@ -611,6 +611,46 @@ pub fn resolve_aabb_movement(
 }
 
 
+/// Collision flags produced by Entity.move after comparing requested and
+/// resolved displacement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MovementCollisionFlags {
+    pub horizontal: bool,
+    pub vertical: bool,
+    pub below: bool,
+}
+
+#[inline]
+fn minecraft_different(requested: f64, resolved: f64) -> bool {
+    let delta = (resolved - requested).abs();
+    delta >= f64::from(1.0e-5f32) || delta.is_nan()
+}
+
+/// Entity.move collision flags: horizontal components use the native 1e-5
+/// threshold, while vertical collision uses direct f64 inequality.
+pub fn movement_collision_flags(
+    requested: MotionDelta,
+    resolved: MotionDelta,
+) -> MovementCollisionFlags {
+    let collided_x = minecraft_different(requested.x, resolved.x);
+    let collided_z = minecraft_different(requested.z, resolved.z);
+    let vertical = requested.y != resolved.y;
+    MovementCollisionFlags {
+        horizontal: collided_x || collided_z,
+        vertical,
+        below: vertical && requested.y < 0.0,
+    }
+}
+
+/// Entity.move's final block-speed scaling (soul sand, honey, etc.).
+/// Horizontal velocity is scaled; vertical velocity is left unchanged.
+#[inline]
+pub fn scale_by_block_speed(state: &mut MotionState, factor: f32) {
+    let factor = f64::from(factor);
+    state.vx *= factor;
+    state.vz *= factor;
+}
+
 /// Step-aware AABB movement with a collision provider queried for each
 /// swept region. The provider should return world-space boxes intersecting
 /// the supplied bounds, in deterministic order for each query.
@@ -1281,6 +1321,59 @@ mod tests {
         )
         .unwrap();
         assert_eq!(calls, 1);
+    }
+
+
+    #[test]
+    fn movement_collision_flags_use_native_axis_specific_comparisons() {
+        let flags = movement_collision_flags(
+            MotionDelta { x: 1.0, y: -0.5, z: 0.0 },
+            MotionDelta { x: 0.9, y: 0.0, z: 0.000002 },
+        );
+        assert_eq!(flags.horizontal, true);
+        assert_eq!(flags.vertical, true);
+        assert_eq!(flags.below, true);
+    }
+
+    #[test]
+    fn horizontal_collision_threshold_is_one_e_minus_five() {
+        let under = movement_collision_flags(
+            MotionDelta { x: 0.0, y: 0.0, z: 0.0 },
+            MotionDelta { x: 0.000009, y: 0.0, z: 0.0 },
+        );
+        assert!(!under.horizontal);
+
+        let at = movement_collision_flags(
+            MotionDelta { x: 0.0, y: 0.0, z: 0.0 },
+            MotionDelta { x: f64::from(1.0e-5f32), y: 0.0, z: 0.0 },
+        );
+        assert!(at.horizontal);
+    }
+
+    #[test]
+    fn vertical_collision_uses_direct_inequality() {
+        let flags = movement_collision_flags(
+            MotionDelta { x: 0.0, y: 1.0, z: 0.0 },
+            MotionDelta { x: 0.0, y: 1.0 - 1.0e-12, z: 0.0 },
+        );
+        assert!(flags.vertical);
+        assert!(!flags.below);
+    }
+
+    #[test]
+    fn collision_flag_comparison_marks_nan_as_different() {
+        let flags = movement_collision_flags(
+            MotionDelta { x: f64::NAN, y: 0.0, z: 0.0 },
+            MotionDelta { x: f64::NAN, y: 0.0, z: 0.0 },
+        );
+        assert!(flags.horizontal);
+    }
+
+    #[test]
+    fn block_speed_factor_scales_only_horizontal_velocity() {
+        let mut state = MotionState { vx: 0.4, vy: -0.3, vz: 0.8 };
+        scale_by_block_speed(&mut state, 0.5);
+        assert_eq!(state, MotionState { vx: 0.2, vy: -0.3, vz: 0.4 });
     }
 
     #[test]
