@@ -600,10 +600,11 @@ public final class PathfinderController {
     private boolean verifyPath(Node result, SearchPath path) {
         Node root = result;
         while (root.parent != null) root = root.parent;
+        final Checkpoint rootCheckpoint = root.checkpoint;
         Checkpoint live = originalState;
         return mc.runOnServerThread(() -> {
             try {
-                simulator.restoreCheckpoint(root.checkpoint);
+                simulator.restoreCheckpoint(rootCheckpoint);
                 for (int i = 0; i < path.sequence.size(); i++) {
                     int rowIndex = startRow + i;
                     simulator.setBlockPatches(inputData.getBlockOverrides().patchesAtRow(rowIndex));
