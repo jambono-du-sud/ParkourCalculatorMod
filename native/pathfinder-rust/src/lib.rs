@@ -175,6 +175,176 @@ pub fn air_drag(omnidirectional_air_mover: bool, modifier: f32) -> f32 {
     modified_friction(if omnidirectional_air_mover { 0.91 } else { 0.98 }, modifier)
 }
 
+
+/// Vanilla's quantized Mth sine table used by Horizon's 26.3 movement code.
+fn sine_table() -> &'static [f32] {
+    use std::sync::OnceLock;
+    static SINE: OnceLock<Box<[f32]>> = OnceLock::new();
+    const SCALE: f64 = 10430.378350470453;
+    SINE.get_or_init(|| {
+        let mut table: Vec<f32> = (0..65536)
+            .map(|index| (index as f64 / SCALE).sin() as f32)
+            .collect();
+        table[0] = 0.0;
+        table[16384] = 1.0;
+        table[32768] = 0.0;
+        table[49152] = -1.0;
+        table.into_boxed_slice()
+    })
+}
+
+#[inline]
+fn vanilla_sin(angle: f64) -> f32 {
+    const SCALE: f64 = 10430.378350470453;
+    let index = if angle >= 0.0 {
+        (angle * SCALE + 0.5) as i64
+    } else {
+        -(((-angle) * SCALE + 0.5) as i64)
+    };
+    let value = sine_table()[(index & 65535) as usize];
+    if angle >= 0.0 { value } else { -value }
+}
+
+#[inline]
+fn vanilla_cos(angle: f64) -> f32 {
+    const SCALE: f64 = 10430.378350470453;
+    let index = if angle >= 0.0 {
+        (angle * SCALE + 16384.0 + 0.5) as i64
+    } else {
+        ((-angle) * SCALE + 16384.0 + 0.5) as i64
+    };
+    sine_table()[(index & 65535) as usize]
+}
+
+/// Entity.getInputVector: normalize only above unit length, scale, then rotate.
+pub fn input_vector(input: MotionDelta, speed: f32, yaw_degrees: f32) -> MotionDelta {
+    let length_squared = input.x * input.x + input.y * input.y + input.z * input.z;
+    if length_squared < 1.0e-7 {
+        return MotionDelta::default();
+    }
+
+    let (x, y, z) = if length_squared > 1.0 {
+        let inverse_length = 1.0 / length_squared.sqrt();
+        (input.x * inverse_length, input.y * inverse_length, input.z * inverse_length)
+    } else {
+        (input.x, input.y, input.z)
+    };
+    let scale = f64::from(speed);
+    let x = x * scale;
+    let y = y * scale;
+    let z = z * scale;
+    // Horizon's DEG_TO_RAD is a specific f32 constant, and multiplication
+    // occurs in f32 before the result is widened for the sine table.
+    let degree_to_radian = f32::from_bits(0x3c8e_fa35);
+    let angle = f64::from(yaw_degrees * degree_to_radian);
+    let sin = f64::from(vanilla_sin(angle));
+    let cos = f64::from(vanilla_cos(angle));
+    MotionDelta {
+        x: x * cos - z * sin,
+        y,
+        z: z * cos + x * sin,
+    }
+}
+
+/// Entity.getInputVector followed by addDeltaMovement. A non-finite input
+/// vector is dropped as one delta, rather than partially updating velocity.
+pub fn move_relative(state: &mut MotionState, input: MotionDelta, speed: f32, yaw: f32) {
+    let delta = input_vector(input, speed, yaw);
+    add_delta_movement(state, delta);
+}
+
+/// LivingEntity.frictionInfluencedSpeed.
+#[inline]
+pub fn friction_influenced_speed(
+    on_ground: bool,
+    speed: f32,
+    flying_speed: f32,
+    friction: f32,
+) -> f32 {
+    if on_ground {
+        if friction > 0.6 {
+            speed * (0.21600002f32 / (friction * friction * friction))
+        } else {
+            speed
+        }
+    } else {
+        flying_speed
+    }
+}
+
+/// The default LivingEntity.handleOnClimbable velocity clamp. World callbacks
+/// (fall-distance reset, scaffolding and player ladder-slide override) are
+/// supplied as booleans by the caller.
+pub fn handle_on_climbable(
+    state: &mut MotionState,
+    on_climbable: bool,
+    in_scaffolding: bool,
+    suppressing_ladder_slide: bool,
+    is_player_class: bool,
+) {
+    if !on_climbable {
+        return;
+    }
+    let horizontal_limit = f64::from(0.15f32);
+    let max_fall_speed = f64::from(0.15f32);
+    state.vx = state.vx.clamp(-horizontal_limit, horizontal_limit);
+    state.vz = state.vz.clamp(-horizontal_limit, horizontal_limit);
+    if !state.vy.is_nan() {
+        state.vy = state.vy.max(-max_fall_speed);
+    }
+    if state.vy < 0.0 && !in_scaffolding && suppressing_ladder_slide && is_player_class {
+        state.vy = 0.0;
+    }
+}
+
+/// Friction factors applied after movement/collision in LivingEntity.travelInAir.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AirTravelDrag {
+    pub horizontal: f32,
+    pub vertical: f32,
+}
+
+pub fn air_travel_drag(
+    friction: f32,
+    air_drag_modifier: f32,
+    omnidirectional_air_mover: bool,
+) -> AirTravelDrag {
+    let base_air_drag = modified_friction(0.91, air_drag_modifier);
+    AirTravelDrag {
+        horizontal: friction * base_air_drag,
+        vertical: if omnidirectional_air_mover {
+            base_air_drag
+        } else {
+            modified_friction(0.98, air_drag_modifier)
+        },
+    }
+}
+
+/// Final force and drag phase of LivingEntity.travelInAir. The caller must
+/// first apply input and run the authoritative collision/move step.
+pub fn finish_air_travel(
+    state: &mut MotionState,
+    effective_gravity: f64,
+    levitation_amplifier: Option<i32>,
+    discard_friction: bool,
+    friction: f32,
+    air_drag_modifier: f32,
+    omnidirectional_air_mover: bool,
+) {
+    if let Some(amplifier) = levitation_amplifier {
+        state.vy += (0.05 * f64::from(amplifier.wrapping_add(1)) - state.vy) * 0.2;
+    } else {
+        state.vy -= effective_gravity;
+    }
+
+    if !discard_friction {
+        let drag = air_travel_drag(friction, air_drag_modifier, omnidirectional_air_mover);
+        state.vx *= f64::from(drag.horizontal);
+        state.vy *= f64::from(drag.vertical);
+        state.vz *= f64::from(drag.horizontal);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,6 +444,122 @@ mod tests {
         assert_eq!(air_drag(true, 1.0), 0.91);
         assert_eq!(air_drag(false, 0.0), 1.0);
         assert_eq!(air_drag(true, 0.0), 1.0);
+    }
+
+    #[test]
+    fn input_vector_uses_vanilla_yaw_orientation() {
+        let forward = input_vector(MotionDelta { x: 0.0, y: 0.0, z: 1.0 }, 1.0, 0.0);
+        assert!(forward.x.abs() < 1.0e-6);
+        assert!((forward.z - 1.0).abs() < 1.0e-6);
+
+        let turned = input_vector(MotionDelta { x: 0.0, y: 0.0, z: 1.0 }, 1.0, 90.0);
+        assert!((turned.x + 1.0).abs() < 1.0e-6);
+        assert!(turned.z.abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn input_vector_normalizes_only_when_length_exceeds_one() {
+        let diagonal = input_vector(
+            MotionDelta { x: 1.0, y: 0.0, z: 1.0 },
+            1.0,
+            0.0,
+        );
+        assert!((diagonal.x - std::f64::consts::FRAC_1_SQRT_2).abs() < 1.0e-6);
+        assert!((diagonal.z - std::f64::consts::FRAC_1_SQRT_2).abs() < 1.0e-6);
+
+        let sub_unit = input_vector(
+            MotionDelta { x: 0.25, y: 0.0, z: 0.25 },
+            1.0,
+            0.0,
+        );
+        assert_eq!(sub_unit.x, 0.25);
+        assert_eq!(sub_unit.z, 0.25);
+    }
+
+    #[test]
+    fn tiny_input_is_positive_zero() {
+        let result = input_vector(
+            MotionDelta { x: 1.0e-5, y: 0.0, z: 0.0 },
+            1.0,
+            45.0,
+        );
+        assert_eq!(result, MotionDelta::default());
+        assert_eq!(result.x.to_bits(), 0.0f64.to_bits());
+    }
+
+    #[test]
+    fn relative_movement_adds_to_existing_velocity() {
+        let mut state = MotionState { vx: 0.2, vy: -0.1, vz: 0.3 };
+        move_relative(
+            &mut state,
+            MotionDelta { x: 0.0, y: 0.0, z: 1.0 },
+            0.1,
+            0.0,
+        );
+        assert!((state.vx - 0.2).abs() < 1.0e-8);
+        assert!((state.vy + 0.1).abs() < 1.0e-8);
+        assert!((state.vz - 0.4).abs() < 1.0e-8);
+    }
+
+    #[test]
+    fn ground_speed_uses_friction_cubed_and_air_uses_flying_speed() {
+        assert_eq!(friction_influenced_speed(false, 0.1, 0.02, 0.6), 0.02);
+        assert_eq!(friction_influenced_speed(true, 0.1, 0.02, 0.6), 0.1);
+        let speed = friction_influenced_speed(true, 0.1, 0.02, 0.8);
+        let expected = 0.1f32 * (0.21600002f32 / (0.8 * 0.8 * 0.8));
+        assert_eq!(speed, expected);
+    }
+
+    #[test]
+    fn climbable_caps_horizontal_speed_and_fall_speed() {
+        let mut state = MotionState { vx: 0.8, vy: -0.8, vz: -0.7 };
+        handle_on_climbable(&mut state, true, false, false, true);
+        assert_eq!(state.vx, f64::from(0.15f32));
+        assert_eq!(state.vz, -f64::from(0.15f32));
+        assert_eq!(state.vy, -f64::from(0.15f32));
+    }
+
+    #[test]
+    fn ladder_slide_suppression_is_player_specific_and_not_scaffolding() {
+        let mut player = MotionState { vx: 0.0, vy: -0.1, vz: 0.0 };
+        handle_on_climbable(&mut player, true, false, true, true);
+        assert_eq!(player.vy, 0.0);
+
+        let mut mob = MotionState { vx: 0.0, vy: -0.1, vz: 0.0 };
+        handle_on_climbable(&mut mob, true, false, true, false);
+        assert_eq!(mob.vy, -0.1);
+
+        let mut scaffold = MotionState { vx: 0.0, vy: -0.1, vz: 0.0 };
+        handle_on_climbable(&mut scaffold, true, true, true, true);
+        assert_eq!(scaffold.vy, -0.1);
+    }
+
+    #[test]
+    fn air_travel_drag_matches_horizon_horizontal_and_vertical_factors() {
+        let drag = air_travel_drag(0.6, 1.0, false);
+        assert!((drag.horizontal - (0.6 * 0.91)).abs() < 1.0e-6);
+        assert_eq!(drag.vertical, 0.98);
+
+        let omni = air_travel_drag(0.6, 1.0, true);
+        assert_eq!(omni.vertical, 0.91);
+    }
+
+    #[test]
+    fn levitation_replaces_gravity_and_friction_can_be_discarded() {
+        let mut state = MotionState { vx: 0.1, vy: 0.0, vz: -0.1 };
+        finish_air_travel(&mut state, 0.08, Some(0), true, 1.0, 1.0, false);
+        assert!((state.vy - 0.01).abs() < 1.0e-12);
+        assert_eq!(state.vx, 0.1);
+        assert_eq!(state.vz, -0.1);
+    }
+
+    #[test]
+    fn travel_without_levitation_applies_gravity_then_drag() {
+        let mut state = MotionState { vx: 0.1, vy: 0.0, vz: -0.1 };
+        finish_air_travel(&mut state, 0.08, None, false, 1.0, 1.0, false);
+        assert!((state.vy - (-0.08 * 0.98)).abs() < 1.0e-8);
+        assert!((state.vx - 0.1).abs() < 1.0e-8);
+        assert!((state.vz + 0.1).abs() < 1.0e-8);
     }
 
     #[test]
