@@ -500,10 +500,7 @@ fn clip_aabb_axis(
     if amount > 0.0 {
         let moving_max = moving.max[axis] - COLLISION_EPSILON;
         if moving_max < obstacle.min[axis] && moving_max < obstacle.max[axis] {
-            let distance = obstacle.min[axis] - moving.max[axis] - COLLISION_EPSILON;
-            // Undo the epsilon used only for the early comparison: Minecraft
-            // measures the final offset from the unmodified AABB face.
-            let distance = distance + COLLISION_EPSILON;
+            let distance = obstacle.min[axis] - moving.max[axis];
             if distance >= -COLLISION_EPSILON {
                 return java_min(amount, distance);
             }
@@ -901,7 +898,7 @@ mod tests {
 
     #[test]
     fn aabb_collision_uses_y_first_then_larger_horizontal_component() {
-        let player = AxisAlignedBox::new([-0.5, 0.0, -0.5], [0.5, 1.0, 0.5]);
+        let player = AxisAlignedBox::new([-1.0, 0.0, -0.5], [0.0, 1.0, 0.5]);
         let obstacles = [
             AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
         ];
