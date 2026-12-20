@@ -1201,6 +1201,181 @@ pub fn simulate_dry_air_tick<E>(
     })
 }
 
+
+// JNI bridge for RustPhysicsShadow.predictDryAirTick. The Java API performs
+// the same layout checks, but lengths are revalidated here before indexing.
+use jni::objects::{JClass, JDoubleArray};
+use jni::sys::jdoubleArray;
+use jni::JNIEnv;
+
+fn read_java_double_array(
+    env: &mut JNIEnv<'_>,
+    array: &JDoubleArray<'_>,
+) -> Result<Vec<f64>, jni::errors::Error> {
+    let len = env.get_array_length(array)? as usize;
+    let mut values = vec![0.0f64; len];
+    env.get_double_array_region(array, 0, &mut values)?;
+    Ok(values)
+}
+
+#[inline]
+fn jni_flag(value: f64) -> bool {
+    value != 0.0
+}
+
+#[inline]
+fn jni_amplifier(value: f64) -> Option<i32> {
+    if value < 0.0 { None } else { Some(value as i32) }
+}
+
+#[inline]
+fn jni_bool(value: bool) -> f64 {
+    if value { 1.0 } else { 0.0 }
+}
+
+/// Java: RustPhysicsShadow.simulateDryAirTickNative(state, options, boxes).
+#[no_mangle]
+pub extern "system" fn Java_de_legoshi_parkourcalc_gpu_RustPhysicsShadow_simulateDryAirTickNative(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    state_array: JDoubleArray<'_>,
+    options_array: JDoubleArray<'_>,
+    collision_array: JDoubleArray<'_>,
+) -> jdoubleArray {
+    let state_values = match read_java_double_array(&mut env, &state_array) {
+        Ok(values) => values,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let option_values = match read_java_double_array(&mut env, &options_array) {
+        Ok(values) => values,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let collision_values = match read_java_double_array(&mut env, &collision_array) {
+        Ok(values) => values,
+        Err(_) => return std::ptr::null_mut(),
+    };
+
+    if state_values.len() != 9 {
+        let _ = env.throw_new(
+            "java/lang/IllegalArgumentException",
+            "RustPhysicsShadow state must contain 9 doubles",
+        );
+        return std::ptr::null_mut();
+    }
+    if option_values.len() != 40 {
+        let _ = env.throw_new(
+            "java/lang/IllegalArgumentException",
+            "RustPhysicsShadow options must contain 40 doubles",
+        );
+        return std::ptr::null_mut();
+    }
+    if collision_values.len() % 6 != 0 {
+        let _ = env.throw_new(
+            "java/lang/IllegalArgumentException",
+            "RustPhysicsShadow collision boxes must be groups of 6 doubles",
+        );
+        return std::ptr::null_mut();
+    }
+
+    let state = MotionState {
+        vx: state_values[0],
+        vy: state_values[1],
+        vz: state_values[2],
+    };
+    let moving_box = AxisAlignedBox::new(
+        [state_values[3], state_values[4], state_values[5]],
+        [state_values[6], state_values[7], state_values[8]],
+    );
+    let o = &option_values;
+    let input = DryAirTickInput {
+        movement_input: MotionDelta { x: o[0], y: o[1], z: o[2] },
+        yaw_degrees: o[3] as f32,
+        on_ground: jni_flag(o[4]),
+        jump_pressed: jni_flag(o[5]),
+        jump_strength: o[6],
+        jump_block_factor: o[7] as f32,
+        jump_boost_amplifier: jni_amplifier(o[8]),
+        sprinting: jni_flag(o[9]),
+        movement_speed: o[10] as f32,
+        flying_speed: o[11] as f32,
+        block_friction: o[12] as f32,
+        friction_modifier: o[13] as f32,
+        gravity_attribute: o[14],
+        no_gravity: jni_flag(o[15]),
+        slow_falling: jni_flag(o[16]),
+        air_drag_modifier: o[17] as f32,
+        omnidirectional_air_mover: jni_flag(o[18]),
+        levitation_amplifier: jni_amplifier(o[19]),
+        discard_friction: jni_flag(o[20]),
+        max_step_height: o[21] as f32,
+        on_climbable: jni_flag(o[22]),
+        in_scaffolding: jni_flag(o[23]),
+        suppressing_ladder_slide: jni_flag(o[24]),
+        is_player_class: jni_flag(o[25]),
+        jumping: jni_flag(o[26]),
+        was_in_powder_snow: jni_flag(o[27]),
+        can_walk_powder_snow: jni_flag(o[28]),
+        client_side: jni_flag(o[29]),
+        has_chunk_at_support: jni_flag(o[30]),
+        player_y: o[31],
+        minimum_y: o[32],
+        block_speed_factor: o[33] as f32,
+        suppressing_bounce: jni_flag(o[34]),
+        entity_bounciness: o[35],
+        suppressing_landing_bounce: jni_flag(o[36]),
+        block_suppresses_bounce: jni_flag(o[37]),
+        block_bounciness: o[38] as f32,
+        living_entity: jni_flag(o[39]),
+    };
+
+    let obstacles: Vec<AxisAlignedBox> = collision_values
+        .chunks_exact(6)
+        .map(|b| AxisAlignedBox::new([b[0], b[1], b[2]], [b[3], b[4], b[5]]))
+        .collect();
+
+    let result = match simulate_dry_air_tick(
+        state,
+        moving_box,
+        input,
+        |_| Ok::<_, ()>(obstacles.clone()),
+        |velocity| velocity,
+    ) {
+        Ok(result) => result,
+        Err(()) => return std::ptr::null_mut(),
+    };
+
+    let output_values = [
+        result.velocity.vx,
+        result.velocity.vy,
+        result.velocity.vz,
+        result.requested_movement.x,
+        result.requested_movement.y,
+        result.requested_movement.z,
+        result.resolved_movement.x,
+        result.resolved_movement.y,
+        result.resolved_movement.z,
+        jni_bool(result.collisions.collided_x),
+        jni_bool(result.collisions.collided_z),
+        jni_bool(result.collisions.horizontal),
+        jni_bool(result.collisions.vertical),
+        jni_bool(result.collisions.below),
+        jni_bool(result.reset_fall_distance),
+        result.restitution.bounce,
+        jni_bool(result.restitution.emitted),
+        f64::from(result.friction),
+        f64::from(result.movement_speed),
+    ];
+
+    let output_array = match env.new_double_array(output_values.len() as i32) {
+        Ok(array) => array,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    if env.set_double_array_region(&output_array, 0, &output_values).is_err() {
+        return std::ptr::null_mut();
+    }
+    output_array.into_raw()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
