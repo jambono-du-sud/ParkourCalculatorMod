@@ -1204,13 +1204,13 @@ pub fn simulate_dry_air_tick<E>(
 
 // JNI bridge for RustPhysicsShadow.predictDryAirTick. The Java API performs
 // the same layout checks, but lengths are revalidated here before indexing.
-use jni::objects::{JClass, JDoubleArray};
+use jni::objects::JClass;
 use jni::sys::jdoubleArray;
 use jni::JNIEnv;
 
 fn read_java_double_array(
     env: &mut JNIEnv<'_>,
-    array: &JDoubleArray<'_>,
+    array: jdoubleArray,
 ) -> Result<Vec<f64>, jni::errors::Error> {
     let len = env.get_array_length(array)? as usize;
     let mut values = vec![0.0f64; len];
@@ -1238,9 +1238,9 @@ fn jni_bool(value: bool) -> f64 {
 pub extern "system" fn Java_de_legoshi_parkourcalc_gpu_RustPhysicsShadow_simulateDryAirTickNative(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
-    state_array: JDoubleArray<'_>,
-    options_array: JDoubleArray<'_>,
-    collision_array: JDoubleArray<'_>,
+    state_array: jdoubleArray,
+    options_array: jdoubleArray,
+    collision_array: jdoubleArray,
 ) -> jdoubleArray {
     let state_values = match read_java_double_array(&mut env, &state_array) {
         Ok(values) => values,
@@ -1373,7 +1373,7 @@ pub extern "system" fn Java_de_legoshi_parkourcalc_gpu_RustPhysicsShadow_simulat
     if env.set_double_array_region(&output_array, 0, &output_values).is_err() {
         return std::ptr::null_mut();
     }
-    output_array.into_raw()
+    output_array
 }
 
 #[cfg(test)]
