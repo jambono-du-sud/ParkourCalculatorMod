@@ -1789,7 +1789,7 @@ mod tests {
         assert_eq!(state.vy, -0.2);
         assert_eq!(state.vz, -0.6);
         assert!(result.emitted);
-        assert_eq!(result.bounce, f64::from(0.8f32));
+        assert_eq!(result.bounce, 0.8f64);
         assert!(called);
     }
 
