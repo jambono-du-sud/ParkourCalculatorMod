@@ -32,6 +32,10 @@ jobs:
           java-version: |
             8
             21
+      - name: setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: run Rust Pathfinder tests
+        run: cargo test --manifest-path native/pathfinder-rust/Cargo.toml --release
       - name: setup gradle
         uses: gradle/actions/setup-gradle@v4
         with:
