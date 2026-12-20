@@ -434,6 +434,23 @@ impl AxisAlignedBox {
             ],
         }
     }
+
+    /// Enclosing swept AABB when the box is translated by a displacement.
+    #[inline]
+    pub fn expand_towards(self, delta: [f64; 3]) -> Self {
+        Self {
+            min: [
+                if delta[0] < 0.0 { self.min[0] + delta[0] } else { self.min[0] },
+                if delta[1] < 0.0 { self.min[1] + delta[1] } else { self.min[1] },
+                if delta[2] < 0.0 { self.min[2] + delta[2] } else { self.min[2] },
+            ],
+            max: [
+                if delta[0] > 0.0 { self.max[0] + delta[0] } else { self.max[0] },
+                if delta[1] > 0.0 { self.max[1] + delta[1] } else { self.max[1] },
+                if delta[2] > 0.0 { self.max[2] + delta[2] } else { self.max[2] },
+            ],
+        }
+    }
 }
 
 const COLLISION_EPSILON: f64 = 1.0e-7;
@@ -563,20 +580,32 @@ pub fn resolve_aabb_movement(
 /// Horizon-style step-up decision for a list of world-space rectangular
 /// collision boxes. This uses the same candidate-height rule as its geometry
 /// engine, limited to AABB box boundaries; it does not collect world shapes.
-pub fn resolve_aabb_movement_with_step(
+/// Step-aware AABB movement with a collision provider queried for each
+/// swept region. The provider should return world-space boxes intersecting
+/// the supplied bounds, in deterministic order for each query.
+pub fn resolve_aabb_movement_with_step_and_collect<E>(
     movement: MotionDelta,
     moving_box: AxisAlignedBox,
-    obstacles: &[AxisAlignedBox],
     max_step: f32,
     on_ground: bool,
-) -> MotionDelta {
-    let resolved = resolve_aabb_movement(movement, moving_box, obstacles);
+    mut collect: impl FnMut(AxisAlignedBox) -> Result<Vec<AxisAlignedBox>, E>,
+) -> Result<MotionDelta, E> {
+    let movement_vector = [movement.x, movement.y, movement.z];
+    let initial_obstacles = if movement.x * movement.x + movement.y * movement.y
+        + movement.z * movement.z
+        == 0.0
+    {
+        Vec::new()
+    } else {
+        collect(moving_box.expand_towards(movement_vector))?
+    };
+    let resolved = resolve_aabb_movement(movement, moving_box, &initial_obstacles);
     let landed = movement.y != resolved.y && movement.y < 0.0;
     if !(max_step > 0.0)
         || !(landed || on_ground)
         || (movement.x == resolved.x && movement.z == resolved.z)
     {
-        return resolved;
+        return Ok(resolved);
     }
 
     let step_box = if landed {
@@ -584,9 +613,22 @@ pub fn resolve_aabb_movement_with_step(
     } else {
         moving_box
     };
+    let mut step_query = step_box.expand_towards([
+        movement.x,
+        f64::from(max_step),
+        movement.z,
+    ]);
+    if !landed {
+        step_query = step_query.expand_towards([0.0, -(1.0e-5_f32 as f64), 0.0]);
+    }
+    let step_obstacles = collect(step_query)?;
     let current_y = if landed { resolved.y as f32 } else { 0.0f32 };
+
+    // Horizon collects each shape's Y coordinates, narrows relative heights
+    // to f32, excludes negative/current heights, then sorts and deduplicates
+    // by float bits. For AABB shapes these are min/max Y faces.
     let mut heights = Vec::<f32>::new();
-    for obstacle in obstacles {
+    for obstacle in &step_obstacles {
         for boundary in [obstacle.min[1], obstacle.max[1]] {
             let height = (boundary - step_box.min[1]) as f32;
             if height < 0.0 || height == current_y || height > max_step {
@@ -607,20 +649,42 @@ pub fn resolve_aabb_movement_with_step(
                 z: movement.z,
             },
             step_box,
-            obstacles,
+            &step_obstacles,
         );
         let candidate_distance = candidate.x * candidate.x + candidate.z * candidate.z;
         let resolved_distance = resolved.x * resolved.x + resolved.z * resolved.z;
         if candidate_distance > resolved_distance {
             let vertical_adjustment = moving_box.min[1] - step_box.min[1];
-            return MotionDelta {
+            return Ok(MotionDelta {
                 x: candidate.x,
                 y: candidate.y - vertical_adjustment,
                 z: candidate.z,
-            };
+            });
         }
     }
-    resolved
+    Ok(resolved)
+}
+
+/// Convenience wrapper for a pre-collected obstacle list. World integrations
+/// should use the collecting variant so the step query can fetch additional
+/// shapes above the initial swept box.
+pub fn resolve_aabb_movement_with_step(
+    movement: MotionDelta,
+    moving_box: AxisAlignedBox,
+    obstacles: &[AxisAlignedBox],
+    max_step: f32,
+    on_ground: bool,
+) -> MotionDelta {
+    match resolve_aabb_movement_with_step_and_collect(
+        movement,
+        moving_box,
+        max_step,
+        on_ground,
+        |_| Ok::<_, std::convert::Infallible>(obstacles.to_vec()),
+    ) {
+        Ok(result) => result,
+        Err(never) => match never {},
+    }
 }
 
 #[cfg(test)]
@@ -1046,6 +1110,56 @@ mod tests {
             resolve_aabb_movement_with_step(movement, player, &[high_block], 0.6, true);
         assert!((result.x - 0.2).abs() < 1.0e-12);
         assert_eq!(result.y, 0.0);
+    }
+
+    #[test]
+    fn step_up_recollects_collisions_for_the_expanded_step_query() {
+        let player = AxisAlignedBox::new([-0.8, 0.0, 0.2], [-0.2, 1.8, 0.8]);
+        let slab = AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 0.5, 1.0]);
+        let overhead = AxisAlignedBox::new([0.0, 0.5, 0.0], [1.0, 2.0, 1.0]);
+        let movement = MotionDelta { x: 1.0, y: 0.0, z: 0.0 };
+        let mut queries = Vec::new();
+
+        let result = resolve_aabb_movement_with_step_and_collect(
+            movement,
+            player,
+            0.6,
+            true,
+            |bounds| {
+                queries.push(bounds);
+                if bounds.max[1] > 2.0 {
+                    Ok(vec![slab, overhead])
+                } else {
+                    Ok(vec![slab])
+                }
+            },
+        )
+        .unwrap();
+
+        assert_eq!(queries.len(), 2);
+        assert!(queries[0].max[1] < 2.0);
+        assert!(queries[1].max[1] > 2.0);
+        assert!((result.x - 0.2).abs() < 1.0e-12);
+        assert_eq!(result.y, 0.0);
+    }
+
+    #[test]
+    fn step_collision_provider_is_not_called_when_no_step_is_eligible() {
+        let player = AxisAlignedBox::new([0.0, 2.0, 0.0], [0.6, 3.8, 0.6]);
+        let floor = AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 0.5, 1.0]);
+        let mut calls = 0usize;
+        let _ = resolve_aabb_movement_with_step_and_collect(
+            MotionDelta { x: 0.2, y: 0.0, z: 0.0 },
+            player,
+            0.6,
+            false,
+            |_| {
+                calls += 1;
+                Ok::<_, ()>(vec![floor])
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
     }
 
     #[test]
