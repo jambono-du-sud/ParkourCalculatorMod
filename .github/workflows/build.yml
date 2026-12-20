@@ -17,6 +17,13 @@ on:
       - main
       - dev
 
+# Keep only the newest CI run for a given pull request or branch. The Rust
+# physics branch is developed in small commits; cancelling stale matrix runs
+# prevents old 28-job builds from starving validation of the branch head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   loaders:
     runs-on: ubuntu-24.04
