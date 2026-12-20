@@ -79,4 +79,54 @@ public final class RustPhysicsShadowTest {
         assertEquals(0.0, result[RustPhysicsShadow.RESULT_HORIZONTAL_COLLISION], 0.0);
         assertEquals(0.0, result[RustPhysicsShadow.RESULT_VERTICAL_COLLISION], 0.0);
     }
+
+    @Test
+    public void secondStepCollisionQueryCanDiscoverAnOverheadBlock() {
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        String arch = System.getProperty("os.arch", "").toLowerCase(java.util.Locale.ROOT);
+        boolean linuxX64 = os.contains("linux") && ("amd64".equals(arch) || "x86_64".equals(arch));
+        if (!linuxX64) {
+            return;
+        }
+        assertTrue("Linux x86_64 native resource must be packaged and loadable",
+                RustPathfinderRanking.ensureNativeLoaded());
+
+        double[] state = {
+                0.0, 0.0, 0.0,
+                -0.8, 0.0, 0.2,
+                -0.2, 1.8, 0.8
+        };
+        double[] options = new double[RustPhysicsShadow.OPTIONS_LENGTH];
+        options[0] = 1.0;       // strafe east
+        options[4] = 1.0;       // on ground
+        options[10] = 1.0;      // movement speed
+        options[11] = 0.02;     // flying speed
+        options[12] = 0.6;      // block friction: 1.0 remains 1.0 after ground scaling
+        options[13] = 1.0;
+        options[14] = 0.0;      // gravity disabled for this collision fixture
+        options[17] = 1.0;
+        options[19] = -1.0;
+        options[21] = 0.6;      // maximum step height
+        options[30] = 1.0;
+        options[31] = 64.0;
+        options[32] = -64.0;
+        options[33] = 1.0;
+        options[35] = 0.0;
+        options[38] = 0.0;
+        options[39] = 1.0;
+
+        double[] slab = {0.0, 0.0, 0.0, 1.0, 0.5, 1.0};
+        double[] initialQuery = slab;
+        double[] stepQuery = {
+                0.0, 0.0, 0.0, 1.0, 0.5, 1.0,
+                0.0, 2.0, 0.0, 1.0, 2.5, 1.0
+        };
+
+        double[] result = RustPhysicsShadow.predictDryAirTick(
+                state, options, initialQuery, stepQuery);
+        assertNotNull(result);
+        assertEquals(0.2, result[RustPhysicsShadow.RESULT_RESOLVED_X], 1.0e-12);
+        assertEquals(0.0, result[RustPhysicsShadow.RESULT_RESOLVED_Y], 1.0e-12);
+        assertEquals(1.0, result[RustPhysicsShadow.RESULT_HORIZONTAL_COLLISION], 0.0);
+    }
 }
