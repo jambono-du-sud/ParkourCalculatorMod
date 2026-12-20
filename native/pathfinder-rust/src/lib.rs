@@ -1431,6 +1431,13 @@ impl VoxelShapeGrid {
         if sizes.contains(&0) {
             return Err(VoxelShapeError::InvalidCoordinates);
         }
+        let volume = sizes
+            .into_iter()
+            .try_fold(1usize, usize::checked_mul)
+            .ok_or(VoxelShapeError::TooLarge)?;
+        if volume > 1_048_576 {
+            return Err(VoxelShapeError::TooLarge);
+        }
         let coordinates = sizes.map(|size| {
             (0..=size)
                 .map(|index| index as f64 / size as f64)
@@ -2968,6 +2975,27 @@ mod tests {
             &[upper_half],
         );
         assert_eq!(result.x, 1.0);
+    }
+
+    #[test]
+    fn single_cell_voxel_shape_matches_aabb_clipping_in_both_directions() {
+        let cube = VoxelShapeGrid::from_grid(
+            [vec![0.0, 1.0], vec![0.0, 1.0], vec![0.0, 1.0]],
+            &[true],
+        ).unwrap();
+        let aabb = AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+
+        let left_box = AxisAlignedBox::new([-0.5, 0.1, 0.1], [-0.1, 0.9, 0.9]);
+        let positive = cube.collide(0, left_box, 1.0);
+        let positive_aabb = clip_aabb_axis(0, left_box, aabb, 1.0);
+        assert_eq!(positive, positive_aabb);
+        assert_eq!(positive, 0.1);
+
+        let right_box = AxisAlignedBox::new([1.1, 0.1, 0.1], [1.5, 0.9, 0.9]);
+        let negative = cube.collide(0, right_box, -1.0);
+        let negative_aabb = clip_aabb_axis(0, right_box, aabb, -1.0);
+        assert_eq!(negative, negative_aabb);
+        assert_eq!(negative, -0.1);
     }
 
     #[test]
