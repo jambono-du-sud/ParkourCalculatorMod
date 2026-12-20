@@ -1836,7 +1836,7 @@ mod tests {
         input.block_bounciness = 1.0;
 
         let result = restitute_movement(&mut state, input, |velocity| velocity);
-        assert_eq!(result.bounce, 0.8);
+        assert_eq!(result.bounce, f64::from(0.8f32));
     }
 
     #[test]
