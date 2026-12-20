@@ -1,6 +1,6 @@
 # Horizon attribution
 
-The Rust movement and collision primitives in `src/lib.rs` are limited
+The Rust movement and collision code in `src/lib.rs` contains limited
 ports/adaptations of Minecraft 26.3 behavior implemented by the Horizon project.
 
 Pinned upstream reference:
@@ -23,22 +23,22 @@ Relevant upstream files at that pinned commit:
 Upstream license: GNU Lesser General Public License, version 3 or later.
 Upstream copyright: Horizon contributors.
 
-The port currently covers isolated jump, jump-boost, sprint impulse, gravity,
-Slow Falling gravity, input rotation, friction-influenced speed, climbable
-velocity constraints, post-movement air drag, selected player swimming/flight
-calculations, selected water/lava travel parameters and velocity updates,
-fluid falling correction and exit impulses, ridden-vehicle buoyancy, the
-unloaded-client-chunk vertical fallback, post-collision climb/powder-snow
-impulse, Entity.move collision flags and block-speed scaling, horizontal and
-vertical bounce restitution with block-specific multipliers, axis-ordered
-collision resolution against rectangular AABBs, and a bounded
-step-up attempt that recollects AABBs for its expanded query.
+The current port includes a first integrated dry-air tick predictor with jump
+takeoff, relative input rotation, friction-influenced movement speed, climbable
+velocity constraints, swept AABB collision, bounded step-up with a second
+collision query, horizontal/vertical restitution, block-speed scaling,
+post-collision climb/powder-snow impulse, gravity/levitation and air drag.
+Additional isolated helpers cover Slow Falling, selected player swimming and
+flight behavior, selected water/lava travel calculations, fluid falling
+correction and exit impulses, and ridden-vehicle buoyancy.
 
-It does not include Horizon's complete voxel-shape collision engine, vanilla
-world/block/entity collision collectors, contextual block shapes, fluid
-simulation, full player travel orchestration, or complete entity tick engine. Final route
-verification remains with the Java simulator. The Rust movement primitives
-are not yet wired into JNI path simulation.
+The predictor requires the caller to supply world-dependent values and
+rectangular collision boxes; it does not query Minecraft's world itself. It is
+not yet wired into JNI path simulation. The full VoxelShape geometry/semantics,
+vanilla block and entity collision collectors, contextual block shapes,
+complete fluid simulation, complete player travel orchestration, world
+callbacks and full entity tick are not included. Final route verification
+remains with the Java simulator.
 
 This project preserves the upstream license notice and provides the
 LGPL-3.0-or-later text in `COPYING.LESSER`. Consult that file and the pinned
