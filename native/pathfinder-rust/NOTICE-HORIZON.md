@@ -12,6 +12,7 @@ Pinned upstream reference:
 Relevant upstream files at that pinned commit:
 - `crates/horizon-world/src/living_motion.rs`
 - `crates/horizon-world/src/living_air.rs`
+- `crates/horizon-world/src/living_fluid.rs`
 - `crates/horizon-world/src/player_travel.rs`
 - `crates/horizon-world/src/entity_move.rs`
 - `crates/horizon-core/src/geometry/trig.rs`
@@ -24,8 +25,10 @@ Upstream copyright: Horizon contributors.
 The port currently covers isolated jump, jump-boost, sprint impulse, gravity,
 Slow Falling gravity, input rotation, friction-influenced speed, climbable
 velocity constraints, post-movement air drag, selected player swimming/flight
-calculations, the unloaded-client-chunk vertical fallback, post-collision
-climb/powder-snow impulse, Entity.move collision flags and block-speed scaling,
+calculations, selected water/lava travel parameters and velocity updates,
+fluid falling correction and exit impulses, ridden-vehicle buoyancy, the
+unloaded-client-chunk vertical fallback, post-collision climb/powder-snow
+impulse, Entity.move collision flags and block-speed scaling,
 axis-ordered collision resolution against rectangular AABBs, and a bounded
 step-up attempt that recollects AABBs for its expanded query.
 
