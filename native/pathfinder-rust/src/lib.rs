@@ -1128,9 +1128,9 @@ mod tests {
             |bounds| {
                 queries.push(bounds);
                 if bounds.max[1] > 2.0 {
-                    Ok(vec![slab, overhead])
+                    Ok::<_, ()>(vec![slab, overhead])
                 } else {
-                    Ok(vec![slab])
+                    Ok::<_, ()>(vec![slab])
                 }
             },
         )
