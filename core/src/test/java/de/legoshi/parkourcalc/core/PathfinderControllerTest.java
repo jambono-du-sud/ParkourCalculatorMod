@@ -165,11 +165,11 @@ public class PathfinderControllerTest {
 
         assertFalse("The search did not finish within the test budget.", controller.isBusy());
         assertTrue(controller.status(), controller.status().startsWith("Landing found"));
-        boolean jumpGenerated = false;
+        int jumpPressTicks = 0;
         for (int i = 0; i < 16; i++) {
-            jumpGenerated |= input.get(i).isKeyActive(InputRow.Key.JUMP);
+            if (input.get(i).isKeyActive(InputRow.Key.JUMP)) jumpPressTicks++;
         }
-        assertTrue(jumpGenerated);
+        assertEquals("A single-jump search must never schedule a second jump.", 1, jumpPressTicks);
         assertTrue(input.get(0).isYawLocked());
         assertTrue(input.get(0).isPitchLocked());
         assertEquals(0.5, simulator.getCurrentPosition().x, 0.0);
