@@ -58,6 +58,8 @@ public final class PathfinderController {
     private String stage = "";
     private int expanded;
     private int bestRowCount;
+    private long estimatedExpansionNanos = 1_000_000L;
+    private long estimatedDispatchNanos = 500_000L;
 
     public PathfinderController(Simulator simulator, SimulationRunner runner, InputData inputData,
                                 MinecraftAccess mc, IntConsumer onInputsChanged) {
@@ -243,14 +245,18 @@ public final class PathfinderController {
 
         long stopAt = System.nanoTime() + 2_500_000L;
         int work = 0;
-        while (busy && work < EXPANSIONS_PER_FRAME && System.nanoTime() < stopAt) {
+        int workLimit = estimatedWorkLimit(stopAt);
+        List<Expansion> expansions = new ArrayList<>();
+        while (busy && work < workLimit && System.nanoTime() < stopAt) {
             if (beam.isEmpty()) {
-                finishFailure("No viable physics states remain before the landing deadline.");
-                return;
+                if (expansions.isEmpty()) finishFailure("No viable physics states remain before the landing deadline.");
+                break;
             }
             if (depth >= bestRowCount) {
-                finishFailure("No landing found before the deadline. The bounded search can miss valid routes.");
-                return;
+                if (expansions.isEmpty()) {
+                    finishFailure("No landing found before the deadline. The bounded search can miss valid routes.");
+                }
+                break;
             }
             stage = "Tick " + (startRow + depth + 1) + " / " + (deadlineRow + 1)
                     + " - expanded " + expanded + " candidates, retained "
@@ -268,35 +274,73 @@ public final class PathfinderController {
                 parent.layerComplete = true;
                 finishedParents++;
                 beamCursor = (beamCursor + 1) % beam.size();
-                if (finishedParents >= beam.size()) finishLayer();
+                if (finishedParents >= beam.size()) {
+                    if (expansions.isEmpty()) finishLayer();
+                    break;
+                }
                 continue;
             }
+            expansions.add(new Expansion(parent, createInput(actions.get(actionIndex), startRow + depth),
+                    startRow + depth));
+            work++;
+            beamCursor = (beamCursor + 1) % beam.size();
+            if (nextLayer.size() + expansions.size() >= maxCandidatesPerLayer) break;
+        }
+
+        if (!expansions.isEmpty()) {
+            SimulationBatch batch;
+            long dispatchStarted = System.nanoTime();
             try {
-                simulateChild(parent, actions.get(actionIndex));
+                batch = mc.runOnServerThread(() -> simulateChildren(expansions));
             } catch (RuntimeException e) {
                 finishFailure("Physics simulation failed: "
                         + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
                 return;
             }
-            expanded++;
-            work++;
-            beamCursor = (beamCursor + 1) % beam.size();
+            long elapsed = System.nanoTime() - dispatchStarted;
+            long count = batch.children.size();
+            if (count > 0) {
+                estimatedExpansionNanos = smoothedEstimate(estimatedExpansionNanos,
+                        batch.physicsNanos / count);
+                estimatedDispatchNanos = smoothedEstimate(estimatedDispatchNanos,
+                        Math.max(0L, elapsed - batch.physicsNanos));
+            }
+            for (Node child : batch.children) {
+                child.score = scorer == null ? score(child) : 0.0f;
+                child.landing = child.onGround && isOverSurface(child.position, targetSurface)
+                        && Math.abs(child.position.y - targetSurface.max.y) <= LANDING_Y_TOLERANCE;
+                nextLayer.add(child);
+                expanded++;
+            }
             if (nextLayer.size() >= maxCandidatesPerLayer) {
                 candidateLimitLayers++;
                 stage = "Candidate cap reached at tick " + (startRow + depth + 1);
+                finishLayer();
+            } else if (busy && finishedParents >= beam.size()) {
                 finishLayer();
             }
         }
     }
 
-    private void simulateChild(Node parent, Action action) {
-        int rowIndex = startRow + depth;
-        InputRow row = createInput(action, rowIndex);
-        Node child = mc.runOnServerThread(() -> {
-            simulator.restoreCheckpoint(parent.checkpoint);
-            simulator.setBlockPatches(inputData.getBlockOverrides().patchesAtRow(rowIndex));
+    private int estimatedWorkLimit(long stopAt) {
+        long remaining = Math.max(0L, stopAt - System.nanoTime() - estimatedDispatchNanos);
+        long estimatedCount = remaining * 3L / 4L / Math.max(1L, estimatedExpansionNanos);
+        return (int) Math.max(1L, Math.min(EXPANSIONS_PER_FRAME, estimatedCount));
+    }
+
+    private static long smoothedEstimate(long previous, long observed) {
+        return Math.max(1L, (previous + observed) / 2L);
+    }
+
+    private SimulationBatch simulateChildren(List<Expansion> expansions) {
+        List<Node> children = new ArrayList<>(expansions.size());
+        long physicsNanos = 0L;
+        for (Expansion expansion : expansions) {
+            long started = System.nanoTime();
+            simulator.restoreCheckpoint(expansion.parent.checkpoint);
+            simulator.setBlockPatches(inputData.getBlockOverrides().patchesAtRow(expansion.rowIndex));
             try {
-                simulator.applyInput(row);
+                simulator.applyInput(expansion.input);
                 simulator.tick();
             } finally {
                 simulator.setBlockPatches(Collections.<BlockPatch>emptyList());
@@ -304,14 +348,12 @@ public final class PathfinderController {
             simulator.takeServerSimEvents();
 
             Vec3dCore position = simulator.getCurrentPosition();
-            return new Node(simulator.saveCheckpoint(), parent, row, position, simulator.getCurrentVelocity(),
-                    simulator.isCurrentOnGround(), simulator.isCurrentSprinting(), simulator.isCurrentSneaking(),
-                    simulator.getCurrentYaw());
-        });
-        child.score = scorer == null ? score(child) : 0.0f;
-        child.landing = child.onGround && isOverSurface(child.position, targetSurface)
-                && Math.abs(child.position.y - targetSurface.max.y) <= LANDING_Y_TOLERANCE;
-        nextLayer.add(child);
+            children.add(new Node(simulator.saveCheckpoint(), expansion.parent, expansion.input, position,
+                    simulator.getCurrentVelocity(), simulator.isCurrentOnGround(), simulator.isCurrentSprinting(),
+                    simulator.isCurrentSneaking(), simulator.getCurrentYaw()));
+            physicsNanos += System.nanoTime() - started;
+        }
+        return new SimulationBatch(children, physicsNanos);
     }
 
     private Node bestLanding;
@@ -741,6 +783,28 @@ public final class PathfinderController {
             this.sprinting = sprinting;
             this.sneaking = sneaking;
             this.yaw = yaw;
+        }
+    }
+
+    private static final class Expansion {
+        final Node parent;
+        final InputRow input;
+        final int rowIndex;
+
+        Expansion(Node parent, InputRow input, int rowIndex) {
+            this.parent = parent;
+            this.input = input;
+            this.rowIndex = rowIndex;
+        }
+    }
+
+    private static final class SimulationBatch {
+        final List<Node> children;
+        final long physicsNanos;
+
+        SimulationBatch(List<Node> children, long physicsNanos) {
+            this.children = children;
+            this.physicsNanos = physicsNanos;
         }
     }
 

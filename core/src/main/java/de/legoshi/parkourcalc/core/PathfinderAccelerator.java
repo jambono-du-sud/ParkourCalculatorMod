@@ -39,9 +39,9 @@ public final class PathfinderAccelerator {
 
     public static String status() {
         String error = lastError;
-        if (error != null) return "OpenCL unavailable (" + error + "); ranking on CPU";
+        if (error != null) return "GPU compute unavailable (" + error + "); ranking on CPU";
         Factory current = factory;
-        return current == null ? "OpenCL unavailable; ranking on CPU" : current.describe();
+        return current == null ? "GPU compute unavailable; ranking on CPU" : current.describe();
     }
 
     public static void recordFailure(Throwable error) {

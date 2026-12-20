@@ -40,7 +40,7 @@ public class PathfinderControllerTest {
 
         controller.start(1, 1, PathfinderSearchProfile.BALANCED, 1, false);
         assertTrue(controller.isBusy());
-        for (int i = 0; i < 10 && controller.isBusy(); i++) controller.tick();
+        for (int i = 0; i < 1000 && controller.isBusy(); i++) controller.tick();
 
         assertFalse(controller.isBusy());
         assertTrue(controller.status(), controller.status().startsWith("Landing found in 1 tick"));
@@ -75,7 +75,11 @@ public class PathfinderControllerTest {
         assertTrue(controller.captureTargetBlock());
 
         controller.start(1, 1, PathfinderSearchProfile.BALANCED, 1, false);
-        for (int i = 0; i < 10 && controller.isBusy(); i++) controller.tick();
+        int callsBeforeFirstBatch = mc.serverThreadCalls;
+        controller.tick();
+        assertEquals("Candidate physics should be dispatched once per search frame.",
+                callsBeforeFirstBatch + 1, mc.serverThreadCalls);
+        for (int i = 0; i < 1000 && controller.isBusy(); i++) controller.tick();
 
         assertFalse(controller.isBusy());
         assertTrue(controller.status(), controller.status().contains("No landing"));
@@ -128,7 +132,7 @@ public class PathfinderControllerTest {
             assertTrue(controller.captureTargetBlock());
 
             controller.start(1, 1, PathfinderSearchProfile.BALANCED, 1, true);
-            for (int i = 0; i < 10 && controller.isBusy(); i++) controller.tick();
+            for (int i = 0; i < 1000 && controller.isBusy(); i++) controller.tick();
 
             assertFalse(controller.isBusy());
             assertTrue(scoreCalls[0] > 0);
@@ -321,6 +325,7 @@ public class PathfinderControllerTest {
 
     private static final class TestMinecraftAccess implements MinecraftAccess {
         BlockHit hit;
+        int serverThreadCalls;
 
         @Override public Vec3dCore getPlayerPosition() { return new Vec3dCore(0.5, 1, 0.5); }
         @Override public float getPlayerYaw() { return 0; }
@@ -340,6 +345,9 @@ public class PathfinderControllerTest {
         @Override public boolean isShiftDown() { return false; }
         @Override public boolean isReady() { return true; }
         @Override public boolean isSinglePlayer() { return true; }
-        @Override public <T> T runOnServerThread(Supplier<T> task) { return task.get(); }
+        @Override public <T> T runOnServerThread(Supplier<T> task) {
+            serverThreadCalls++;
+            return task.get();
+        }
     }
 }

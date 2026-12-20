@@ -126,6 +126,10 @@ public class SimulatorEntity extends Player {
     }
 
     public void resetPlayer(StartResumeState resume) {
+        resetPlayer(resume, true);
+    }
+
+    private void resetPlayer(StartResumeState resume, boolean warmupTicks) {
         this.noPhysics = true;
         this.removeAllEffects();
         this.clearFire();
@@ -137,8 +141,10 @@ public class SimulatorEntity extends Player {
 
         this.input.setData(new InputRow());
         this.sprintTriggerTime = 0;
-        this.tick();
-        this.tick();
+        if (warmupTicks) {
+            this.tick();
+            this.tick();
+        }
 
         this.setPos(startPosition);
         this.setDeltaMovement(startVelocity);
@@ -727,13 +733,12 @@ public class SimulatorEntity extends Player {
         c.bpkMoveInput = this.bpkMoveInput;
         c.bpkMovedX = this.bpkMovedX;
         c.bpkMovedZ = this.bpkMovedZ;
+        c.tickCount = this.tickCount;
         return c;
     }
 
     public void restoreCheckpoint(Checkpoint c) {
-        // Start from the clean spawn baseline (same as a full run's resetToStart) so no uncaptured
-        // entity state from the previous run leaks in; the overlay below restores the history it carries.
-        resetPlayer();
+        resetPlayer(null, false);
         this.crouching = c.crouching;
         this.setPose(c.pose);
         this.refreshDimensions();
@@ -755,6 +760,7 @@ public class SimulatorEntity extends Player {
         this.bpkMoveInput = c.bpkMoveInput == null ? Vec3.ZERO : c.bpkMoveInput;
         this.bpkMovedX = c.bpkMovedX;
         this.bpkMovedZ = c.bpkMovedZ;
+        this.tickCount = c.tickCount;
     }
 
     private void settleFluidState() {
@@ -826,5 +832,6 @@ public class SimulatorEntity extends Player {
         Vec3 bpkMoveInput;
         float bpkMovedX;
         float bpkMovedZ;
+        int tickCount;
     }
 }
