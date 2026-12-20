@@ -38,7 +38,7 @@ tasks.register('probe', JavaExec) {
 }
 
 def rustManifest = rootProject.file('native/pathfinder-rust/Cargo.toml')
-def rustOutputDir = layout.buildDirectory.dir('generated-resources/main/native/linux-x86_64')
+def rustOutputDir = layout.buildDirectory.dir('generated-resources/main')
 
 sourceSets.main.resources.srcDir(layout.buildDirectory.dir('generated-resources/main'))
 
