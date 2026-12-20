@@ -57,6 +57,16 @@ tasks.register('buildRustPathfinder', Exec) {
             from rootProject.file('native/pathfinder-rust/target/release/libpathfinder_rust.so')
             into destination
         }
+
+        // Bundle the LGPL text and upstream attribution beside the native
+        // library so both stay attached when the mod JAR is redistributed.
+        def licenseDestination = rustOutputDir.get().dir('META-INF/licenses/pathfinder-rust').asFile
+        licenseDestination.mkdirs()
+        copy {
+            from rootProject.file('native/pathfinder-rust/COPYING.LESSER')
+            from rootProject.file('native/pathfinder-rust/NOTICE-HORIZON.md')
+            into licenseDestination
+        }
     }
 }
 
