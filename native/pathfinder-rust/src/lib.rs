@@ -710,9 +710,14 @@ pub fn resolve_aabb_movement_with_step_and_collect<E>(
     for obstacle in &step_obstacles {
         for boundary in [obstacle.min[1], obstacle.max[1]] {
             let height = (boundary - step_box.min[1]) as f32;
-            if height < 0.0 || height == current_y || height > max_step {
+            if height < 0.0 || height == current_y {
                 continue;
             }
+            if height > max_step {
+                break;
+            }
+            // Horizon canonicalizes NaN before FloatArraySet bitwise identity.
+            let height = if height.is_nan() { f32::NAN } else { height };
             if !heights.iter().any(|existing| existing.to_bits() == height.to_bits()) {
                 heights.push(height);
             }
