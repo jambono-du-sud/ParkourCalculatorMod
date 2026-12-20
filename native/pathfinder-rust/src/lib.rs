@@ -346,6 +346,65 @@ pub fn finish_air_travel(
     }
 }
 
+
+/// Player.travel's swimming look-direction steering. The world adapter
+/// supplies whether the fluid block above the player's head is occupied.
+pub fn apply_swimming_vertical_steering(
+    state: &mut MotionState,
+    look_y: f64,
+    jumping: bool,
+    fluid_at_head: bool,
+) {
+    let scale = if look_y < -0.2 { 0.085 } else { 0.06 };
+    let should_apply = look_y <= 0.0 || jumping || fluid_at_head;
+    if should_apply {
+        let delta_y = (look_y - state.vy) * scale;
+        add_delta_movement(state, MotionDelta { x: 0.0, y: delta_y, z: 0.0 });
+    }
+}
+
+/// Player.travel's direct swim-up/down contribution.
+#[inline]
+pub fn swim_vertical(state: &mut MotionState, up: bool) {
+    state.vy += if up { 0.04f32 as f64 } else { -0.04f32 as f64 };
+}
+
+/// Player.getFlyingSpeed, including the sprint multiplier and passenger path.
+#[inline]
+pub fn player_flying_speed(
+    has_flying_ability: bool,
+    is_passenger: bool,
+    sprinting: bool,
+    ability_flying_speed: f32,
+) -> f32 {
+    if has_flying_ability && !is_passenger {
+        if sprinting { ability_flying_speed * 2.0 } else { ability_flying_speed }
+    } else if sprinting {
+        0.025999999f32
+    } else {
+        0.02f32
+    }
+}
+
+/// After Player.travel delegates to living travel, flight restores a damped
+/// version of the pre-travel vertical speed.
+#[inline]
+pub fn apply_player_flight_vertical_damping(
+    state: &mut MotionState,
+    has_flying_ability: bool,
+    vertical_velocity_before_travel: f64,
+) {
+    if has_flying_ability {
+        state.vy = vertical_velocity_before_travel * 0.6;
+    }
+}
+
+/// Player.isAffectedByFluids.
+#[inline]
+pub fn player_affected_by_fluids(has_flying_ability: bool) -> bool {
+    !has_flying_ability
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,6 +636,71 @@ mod tests {
         assert!((state.vy - (-0.08 * 0.98)).abs() < 1.0e-8);
         assert!((state.vx - 0.1).abs() < 1.0e-8);
         assert!((state.vz + 0.1).abs() < 1.0e-8);
+    }
+
+    #[test]
+    fn swimming_steering_uses_look_and_fluid_gate() {
+        let mut looking_down = MotionState { vx: 0.0, vy: 0.0, vz: 0.0 };
+        apply_swimming_vertical_steering(&mut looking_down, -0.5, false, false);
+        assert!((looking_down.vy - (-0.5 * 0.085)).abs() < 1.0e-12);
+
+        let mut looking_up_without_fluid = MotionState { vx: 0.0, vy: 0.0, vz: 0.0 };
+        apply_swimming_vertical_steering(&mut looking_up_without_fluid, 0.5, false, false);
+        assert_eq!(looking_up_without_fluid.vy, 0.0);
+
+        let mut looking_up_with_fluid = MotionState { vx: 0.0, vy: 0.0, vz: 0.0 };
+        apply_swimming_vertical_steering(&mut looking_up_with_fluid, 0.5, false, true);
+        assert!((looking_up_with_fluid.vy - 0.5 * 0.06).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn jumping_enables_swimming_steering_even_when_looking_up() {
+        let mut state = MotionState::default();
+        apply_swimming_vertical_steering(&mut state, 0.5, true, false);
+        assert!((state.vy - 0.03).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn swimming_steering_does_not_overwrite_existing_velocity() {
+        let mut state = MotionState { vx: 0.1, vy: -0.2, vz: 0.3 };
+        apply_swimming_vertical_steering(&mut state, -0.5, false, false);
+        assert!((state.vy - (-0.2 + (-0.5 + 0.2) * 0.085)).abs() < 1.0e-12);
+        assert_eq!(state.vx, 0.1);
+        assert_eq!(state.vz, 0.3);
+    }
+
+    #[test]
+    fn player_flying_speed_obeys_ability_passenger_and_sprint_rules() {
+        assert_eq!(player_flying_speed(true, false, false, 0.05), 0.05);
+        assert_eq!(player_flying_speed(true, false, true, 0.05), 0.1);
+        assert_eq!(player_flying_speed(true, true, false, 0.05), 0.02);
+        assert_eq!(player_flying_speed(false, false, true, 0.05), 0.025999999f32);
+    }
+
+    #[test]
+    fn flight_damps_pre_travel_vertical_velocity_only_with_ability() {
+        let mut flying = MotionState { vx: 0.0, vy: 0.8, vz: 0.0 };
+        apply_player_flight_vertical_damping(&mut flying, true, -0.2);
+        assert_eq!(flying.vy, -0.12);
+
+        let mut not_flying = MotionState { vx: 0.0, vy: 0.8, vz: 0.0 };
+        apply_player_flight_vertical_damping(&mut not_flying, false, -0.2);
+        assert_eq!(not_flying.vy, 0.8);
+    }
+
+    #[test]
+    fn player_is_affected_by_fluids_unless_flying() {
+        assert!(player_affected_by_fluids(false));
+        assert!(!player_affected_by_fluids(true));
+    }
+
+    #[test]
+    fn swim_vertical_adds_the_vanilla_constant() {
+        let mut state = MotionState::default();
+        swim_vertical(&mut state, true);
+        assert_eq!(state.vy, 0.04f32 as f64);
+        swim_vertical(&mut state, false);
+        assert_eq!(state.vy, 0.0);
     }
 
     #[test]
