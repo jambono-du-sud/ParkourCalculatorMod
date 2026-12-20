@@ -771,6 +771,8 @@ pub fn resolve_aabb_movement(
 /// resolved displacement.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MovementCollisionFlags {
+    pub collided_x: bool,
+    pub collided_z: bool,
     pub horizontal: bool,
     pub vertical: bool,
     pub below: bool,
@@ -792,6 +794,8 @@ pub fn movement_collision_flags(
     let collided_z = minecraft_different(requested.z, resolved.z);
     let vertical = requested.y != resolved.y;
     MovementCollisionFlags {
+        collided_x,
+        collided_z,
         horizontal: collided_x || collided_z,
         vertical,
         below: vertical && requested.y < 0.0,
@@ -1002,6 +1006,180 @@ pub fn resolve_aabb_movement_with_step(
         Ok(result) => result,
         Err(never) => match never {},
     }
+}
+
+
+/// World-dependent values for one dry-air LivingEntity travel tick.
+/// The caller provides a swept-region collision collector and vanilla values
+/// read from the active entity/world. Fluid travel is intentionally separate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DryAirTickInput {
+    pub movement_input: MotionDelta,
+    pub yaw_degrees: f32,
+    pub on_ground: bool,
+    pub movement_speed: f32,
+    pub flying_speed: f32,
+    pub block_friction: f32,
+    pub friction_modifier: f32,
+    pub gravity_attribute: f64,
+    pub no_gravity: bool,
+    pub slow_falling: bool,
+    pub air_drag_modifier: f32,
+    pub omnidirectional_air_mover: bool,
+    pub levitation_amplifier: Option<i32>,
+    pub discard_friction: bool,
+    pub max_step_height: f32,
+    pub on_climbable: bool,
+    pub in_scaffolding: bool,
+    pub suppressing_ladder_slide: bool,
+    pub is_player_class: bool,
+    pub jumping: bool,
+    pub was_in_powder_snow: bool,
+    pub can_walk_powder_snow: bool,
+    pub client_side: bool,
+    pub has_chunk_at_support: bool,
+    pub player_y: f64,
+    pub minimum_y: f64,
+    pub block_speed_factor: f32,
+    pub suppressing_bounce: bool,
+    pub entity_bounciness: f64,
+    pub suppressing_landing_bounce: bool,
+    pub block_suppresses_bounce: bool,
+    pub block_bounciness: f32,
+    pub living_entity: bool,
+}
+
+/// Observable parts of a dry-air travel tick, useful for differential checks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DryAirTickResult {
+    pub velocity: MotionState,
+    pub requested_movement: MotionDelta,
+    pub resolved_movement: MotionDelta,
+    pub collisions: MovementCollisionFlags,
+    pub restitution: MovementRestitutionResult,
+    pub friction: f32,
+    pub movement_speed: f32,
+}
+
+/// Runs one dry-air movement tick through relative input, climbable handling,
+/// swept AABB collision/step-up, Entity.move restitution and block speed,
+/// post-collision climb/powder-snow impulse, gravity/levitation and air drag.
+///
+/// Collision collection remains the caller's responsibility. The provider is
+/// queried once for the initial swept box and again when a step-up is eligible.
+/// The callback models block-specific bounceOn effects. Entity/world callbacks
+/// such as fall-distance resets, movement emissions and fluid travel are not
+/// part of this pure shadow predictor.
+pub fn simulate_dry_air_tick<E>(
+    mut state: MotionState,
+    moving_box: AxisAlignedBox,
+    input: DryAirTickInput,
+    mut collect: impl FnMut(AxisAlignedBox) -> Result<Vec<AxisAlignedBox>, E>,
+    mut bounce_on: impl FnMut(MotionState) -> MotionState,
+) -> Result<DryAirTickResult, E> {
+    let friction = if input.on_ground {
+        modified_friction(input.block_friction, input.friction_modifier)
+    } else {
+        1.0
+    };
+    let movement_speed = friction_influenced_speed(
+        input.on_ground,
+        input.movement_speed,
+        input.flying_speed,
+        friction,
+    );
+
+    move_relative(
+        &mut state,
+        input.movement_input,
+        movement_speed,
+        input.yaw_degrees,
+    );
+    handle_on_climbable(
+        &mut state,
+        input.on_climbable,
+        input.in_scaffolding,
+        input.suppressing_ladder_slide,
+        input.is_player_class,
+    );
+
+    let requested_movement = MotionDelta {
+        x: state.vx,
+        y: state.vy,
+        z: state.vz,
+    };
+    let resolved_movement = resolve_aabb_movement_with_step_and_collect(
+        requested_movement,
+        moving_box,
+        input.max_step_height,
+        input.on_ground,
+        |bounds| collect(bounds),
+    )?;
+    let collisions = movement_collision_flags(requested_movement, resolved_movement);
+    let restitution = restitute_movement(
+        &mut state,
+        MovementRestitutionInput {
+            suppressing_bounce: input.suppressing_bounce,
+            entity_bounciness: input.entity_bounciness,
+            collided_x: collisions.collided_x,
+            collided_z: collisions.collided_z,
+            vertical_collision: collisions.vertical,
+            collision_below: collisions.below,
+            suppressing_landing_bounce: input.suppressing_landing_bounce,
+            block_suppresses_bounce: input.block_suppresses_bounce,
+            block_bounciness: input.block_bounciness,
+            living_entity: input.living_entity,
+            resolved_y: resolved_movement.y,
+            effective_gravity: effective_gravity(
+                state,
+                input.no_gravity,
+                input.gravity_attribute,
+                input.slow_falling,
+            ),
+            air_drag: air_drag(false, input.air_drag_modifier),
+        },
+        |velocity| bounce_on(velocity),
+    );
+
+    scale_by_block_speed(&mut state, input.block_speed_factor);
+    apply_post_collision_climb_boost(
+        &mut state,
+        collisions.horizontal,
+        input.jumping,
+        input.on_climbable,
+        input.was_in_powder_snow,
+        input.can_walk_powder_snow,
+    );
+
+    let gravity = effective_gravity(
+        state,
+        input.no_gravity,
+        input.gravity_attribute,
+        input.slow_falling,
+    );
+    finish_air_travel_with_environment(
+        &mut state,
+        gravity,
+        input.levitation_amplifier,
+        input.client_side,
+        input.has_chunk_at_support,
+        input.player_y,
+        input.minimum_y,
+        input.discard_friction,
+        friction,
+        input.air_drag_modifier,
+        input.omnidirectional_air_mover,
+    );
+
+    Ok(DryAirTickResult {
+        velocity: state,
+        requested_movement,
+        resolved_movement,
+        collisions,
+        restitution,
+        friction,
+        movement_speed,
+    })
 }
 
 #[cfg(test)]
@@ -1754,6 +1932,151 @@ mod tests {
     }
 
 
+
+
+    fn dry_air_tick_input() -> DryAirTickInput {
+        DryAirTickInput {
+            movement_input: MotionDelta { x: 0.0, y: 0.0, z: 1.0 },
+            yaw_degrees: 0.0,
+            on_ground: false,
+            movement_speed: 0.1,
+            flying_speed: 0.02,
+            block_friction: 0.6,
+            friction_modifier: 1.0,
+            gravity_attribute: 0.08,
+            no_gravity: false,
+            slow_falling: false,
+            air_drag_modifier: 1.0,
+            omnidirectional_air_mover: false,
+            levitation_amplifier: None,
+            discard_friction: false,
+            max_step_height: 0.6,
+            on_climbable: false,
+            in_scaffolding: false,
+            suppressing_ladder_slide: false,
+            is_player_class: true,
+            jumping: false,
+            was_in_powder_snow: false,
+            can_walk_powder_snow: false,
+            client_side: false,
+            has_chunk_at_support: true,
+            player_y: 64.0,
+            minimum_y: -64.0,
+            block_speed_factor: 1.0,
+            suppressing_bounce: false,
+            entity_bounciness: 0.0,
+            suppressing_landing_bounce: false,
+            block_suppresses_bounce: false,
+            block_bounciness: 0.0,
+            living_entity: true,
+        }
+    }
+
+    fn player_box() -> AxisAlignedBox {
+        AxisAlignedBox::new([-0.3, 0.0, -0.3], [0.3, 1.8, 0.3])
+    }
+
+    #[test]
+    fn dry_air_tick_predicts_free_flight_with_gravity_and_drag() {
+        let input = dry_air_tick_input();
+        let result = simulate_dry_air_tick(
+            MotionState::default(),
+            player_box(),
+            input,
+            |_| Ok::<_, ()>(Vec::new()),
+            |velocity| velocity,
+        )
+        .unwrap();
+
+        assert!((result.requested_movement.z - 0.02).abs() < 1.0e-12);
+        assert_eq!(result.resolved_movement, result.requested_movement);
+        assert!(!result.collisions.horizontal);
+        assert!(!result.collisions.vertical);
+        assert!((result.velocity.vz - 0.02 * 0.91).abs() < 1.0e-10);
+        assert!((result.velocity.vy - (-0.08 * f64::from(0.98f32))).abs() < 1.0e-10);
+        assert_eq!(result.movement_speed, 0.02);
+        assert_eq!(result.friction, 1.0);
+    }
+
+    #[test]
+    fn dry_air_tick_applies_ground_friction_before_move_and_after_it() {
+        let mut input = dry_air_tick_input();
+        input.on_ground = true;
+        input.movement_input = MotionDelta { x: 0.0, y: 0.0, z: 1.0 };
+        input.movement_speed = 0.1;
+        input.block_friction = 0.6;
+
+        let result = simulate_dry_air_tick(
+            MotionState::default(),
+            player_box(),
+            input,
+            |_| Ok::<_, ()>(Vec::new()),
+            |velocity| velocity,
+        )
+        .unwrap();
+
+        let expected_speed =
+            0.1f32 * (0.21600002f32 / (0.6f32 * 0.6f32 * 0.6f32));
+        assert_eq!(result.movement_speed, expected_speed);
+        assert_eq!(result.friction, 0.6);
+        assert!((result.resolved_movement.z - f64::from(expected_speed)).abs() < 1.0e-12);
+        assert!((result.velocity.vz - f64::from(expected_speed) * f64::from(0.6f32 * 0.91f32)).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn dry_air_tick_recollects_collision_for_step_and_returns_step_height() {
+        let mut input = dry_air_tick_input();
+        input.on_ground = true;
+        input.movement_input = MotionDelta { x: 1.0, y: 0.0, z: 0.0 };
+        input.movement_speed = 1.0;
+        input.block_friction = 0.6;
+        let moving = AxisAlignedBox::new([-0.8, 0.0, 0.2], [-0.2, 1.8, 0.8]);
+        let slab = AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 0.5, 1.0]);
+        let mut queries = 0;
+
+        let result = simulate_dry_air_tick(
+            MotionState::default(),
+            moving,
+            input,
+            |_| {
+                queries += 1;
+                Ok::<_, ()>(vec![slab])
+            },
+            |velocity| velocity,
+        )
+        .unwrap();
+
+        assert_eq!(queries, 2);
+        assert!((result.resolved_movement.x - 1.0).abs() < 1.0e-12);
+        assert!((result.resolved_movement.y - 0.5).abs() < 1.0e-12);
+        assert!(!result.collisions.horizontal);
+    }
+
+    #[test]
+    fn dry_air_tick_applies_horizontal_wall_restitution_before_air_drag() {
+        let mut input = dry_air_tick_input();
+        input.movement_input = MotionDelta { x: 1.0, y: 0.0, z: 0.0 };
+        input.flying_speed = 1.0;
+        input.entity_bounciness = 0.8;
+        let moving = AxisAlignedBox::new([-0.6, 0.0, 0.2], [-0.2, 1.8, 0.8]);
+        let wall = AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 3.0, 1.0]);
+
+        let result = simulate_dry_air_tick(
+            MotionState::default(),
+            moving,
+            input,
+            |_| Ok::<_, ()>(vec![wall]),
+            |velocity| velocity,
+        )
+        .unwrap();
+
+        assert!(result.collisions.collided_x);
+        assert!(result.collisions.horizontal);
+        assert!((result.resolved_movement.x - 0.2).abs() < 1.0e-12);
+        let after_bounce = -0.8f64;
+        assert!((result.velocity.vx - after_bounce * f64::from(0.91f32)).abs() < 1.0e-9);
+        assert!(result.restitution.emitted);
+    }
 
     fn restitution_input() -> MovementRestitutionInput {
         MovementRestitutionInput {
