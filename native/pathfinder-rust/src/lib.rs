@@ -2047,8 +2047,7 @@ mod tests {
         // for a 90 degree yaw. Gravity and drag are disabled in this fixture.
         assert_eq!(result.requested_movement.y, f64::from(0.52f32));
         assert!((result.requested_movement.x + 0.2).abs() < 1.0e-7);
-        assert!(result.resolved_movement.x.abs() < 1.0e-12
-            || (result.resolved_movement.x - result.requested_movement.x).abs() < 1.0e-12);
+        assert_eq!(result.resolved_movement, result.requested_movement);
         assert_eq!(result.velocity.vy, f64::from(0.52f32));
     }
 
