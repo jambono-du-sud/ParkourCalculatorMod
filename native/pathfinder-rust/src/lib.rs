@@ -572,7 +572,7 @@ pub fn resolve_aabb_movement_with_step(
 ) -> MotionDelta {
     let resolved = resolve_aabb_movement(movement, moving_box, obstacles);
     let landed = movement.y != resolved.y && movement.y < 0.0;
-    if max_step <= 0.0
+    if !(max_step > 0.0)
         || !(landed || on_ground)
         || (movement.x == resolved.x && movement.z == resolved.z)
     {
@@ -1019,6 +1019,23 @@ mod tests {
         assert_eq!(result.x, 1.0);
         assert_eq!(result.y, 0.0);
     }
+
+    #[test]
+    fn nan_step_height_disables_step_up() {
+        let player = AxisAlignedBox::new([-0.8, 0.0, 0.2], [-0.2, 1.8, 0.8]);
+        let slab = AxisAlignedBox::new([0.0, 0.0, 0.0], [1.0, 0.5, 1.0]);
+        let movement = MotionDelta { x: 1.0, y: 0.0, z: 0.0 };
+        let result = resolve_aabb_movement_with_step(
+            movement,
+            player,
+            &[slab],
+            f32::NAN,
+            true,
+        );
+        assert!((result.x - 0.2).abs() < 1.0e-12);
+        assert_eq!(result.y, 0.0);
+    }
+
 
     #[test]
     fn step_up_respects_maximum_step_height() {
