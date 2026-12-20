@@ -1017,6 +1017,11 @@ pub struct DryAirTickInput {
     pub movement_input: MotionDelta,
     pub yaw_degrees: f32,
     pub on_ground: bool,
+    pub jump_pressed: bool,
+    pub jump_strength: f64,
+    pub jump_block_factor: f32,
+    pub jump_boost_amplifier: Option<i32>,
+    pub sprinting: bool,
     pub movement_speed: f32,
     pub flying_speed: f32,
     pub block_friction: f32,
@@ -1077,6 +1082,17 @@ pub fn simulate_dry_air_tick<E>(
     mut collect: impl FnMut(AxisAlignedBox) -> Result<Vec<AxisAlignedBox>, E>,
     mut bounce_on: impl FnMut(MotionState) -> MotionState,
 ) -> Result<DryAirTickResult, E> {
+    if input.on_ground && input.jump_pressed {
+        jump_from_ground(
+            &mut state,
+            input.jump_strength,
+            input.jump_block_factor,
+            input.jump_boost_amplifier,
+            input.sprinting,
+            input.yaw_degrees,
+        );
+    }
+
     let friction = if input.on_ground {
         modified_friction(input.block_friction, input.friction_modifier)
     } else {
@@ -1939,6 +1955,11 @@ mod tests {
             movement_input: MotionDelta { x: 0.0, y: 0.0, z: 1.0 },
             yaw_degrees: 0.0,
             on_ground: false,
+            jump_pressed: false,
+            jump_strength: 0.42,
+            jump_block_factor: 1.0,
+            jump_boost_amplifier: None,
+            sprinting: false,
             movement_speed: 0.1,
             flying_speed: 0.02,
             block_friction: 0.6,
@@ -1996,6 +2017,39 @@ mod tests {
         assert!((result.velocity.vy - (-0.08 * f64::from(0.98f32))).abs() < 1.0e-10);
         assert_eq!(result.movement_speed, 0.02);
         assert_eq!(result.friction, 1.0);
+    }
+
+    #[test]
+    fn dry_air_tick_applies_ground_jump_boost_and_sprint_impulse_before_move() {
+        let mut input = dry_air_tick_input();
+        input.on_ground = true;
+        input.jump_pressed = true;
+        input.jump_strength = 0.42;
+        input.jump_boost_amplifier = Some(0);
+        input.sprinting = true;
+        input.yaw_degrees = 90.0;
+        input.movement_input = MotionDelta::default();
+        input.movement_speed = 0.1;
+        input.block_friction = 0.6;
+        input.gravity_attribute = 0.0;
+        input.discard_friction = true;
+
+        let result = simulate_dry_air_tick(
+            MotionState::default(),
+            player_box(),
+            input,
+            |_| Ok::<_, ()>(Vec::new()),
+            |velocity| velocity,
+        )
+        .unwrap();
+
+        // Jump power is 0.42 + Jump Boost I (0.1); sprint adds -0.2 on X
+        // for a 90 degree yaw. Gravity and drag are disabled in this fixture.
+        assert_eq!(result.requested_movement.y, f64::from(0.52f32));
+        assert!((result.requested_movement.x + 0.2).abs() < 1.0e-7);
+        assert!(result.resolved_movement.x.abs() < 1.0e-12
+            || (result.resolved_movement.x - result.requested_movement.x).abs() < 1.0e-12);
+        assert_eq!(result.velocity.vy, f64::from(0.52f32));
     }
 
     #[test]
