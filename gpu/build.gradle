@@ -36,3 +36,30 @@ tasks.register('probe', JavaExec) {
 	maxHeapSize = '2g'
 	systemProperties providers.systemPropertiesPrefixedBy('pkc.').get()
 }
+
+def rustManifest = rootProject.file('native/pathfinder-rust/Cargo.toml')
+def rustOutputDir = layout.buildDirectory.dir('generated-resources/main/native/linux-x86_64')
+
+sourceSets.main.resources.srcDir(layout.buildDirectory.dir('generated-resources/main'))
+
+tasks.register('buildRustPathfinder', Exec) {
+    group = 'build'
+    description = 'Builds the optional Linux x86_64 Rust Pathfinder ranking kernel.'
+    onlyIf {
+        def cargo = System.getenv('CARGO_HOME') ? new File(System.getenv('CARGO_HOME'), 'bin/cargo') : null
+        return (cargo != null && cargo.exists()) || ['bash', '-lc', 'command -v cargo >/dev/null 2>&1'].execute().waitFor() == 0
+    }
+    commandLine 'cargo', 'build', '--manifest-path', rustManifest.absolutePath, '--release'
+    doLast {
+        def destination = rustOutputDir.get().dir('native/linux-x86_64').asFile
+        destination.mkdirs()
+        copy {
+            from rootProject.file('native/pathfinder-rust/target/release/libpathfinder_rust.so')
+            into destination
+        }
+    }
+}
+
+tasks.named('processResources') {
+    dependsOn tasks.named('buildRustPathfinder')
+}
