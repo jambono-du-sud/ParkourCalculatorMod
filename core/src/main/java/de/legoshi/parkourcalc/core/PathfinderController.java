@@ -179,7 +179,7 @@ public final class PathfinderController {
         originalState = initialState.liveCheckpoint;
         Node initial = new Node(source, null, null, initialPosition,
                 initialState.velocity, initialState.onGround, initialState.sprinting,
-                initialState.sneaking, initialState.yaw);
+                initialState.sneaking, initialState.yaw, false);
         beam = Collections.singletonList(initial);
         nextLayer.clear();
         beamWidth = profile.beamWidth();
@@ -350,7 +350,9 @@ public final class PathfinderController {
             Vec3dCore position = simulator.getCurrentPosition();
             children.add(new Node(simulator.saveCheckpoint(), expansion.parent, expansion.input, position,
                     simulator.getCurrentVelocity(), simulator.isCurrentOnGround(), simulator.isCurrentSprinting(),
-                    simulator.isCurrentSneaking(), simulator.getCurrentYaw()));
+                    simulator.isCurrentSneaking(), simulator.getCurrentYaw(),
+                    expansion.parent.jumpUsed || (expansion.parent.onGround
+                            && expansion.input.isKeyActive(InputRow.Key.JUMP))));
             physicsNanos += System.nanoTime() - started;
         }
         return new SimulationBatch(children, physicsNanos);
@@ -394,7 +396,7 @@ public final class PathfinderController {
             boolean movingForward = move[0] > 0;
             boolean moving = move[0] != 0 || move[1] != 0;
             int sprintOptions = movingForward ? 2 : 1;
-            int jumpOptions = node.onGround ? 2 : 1;
+            int jumpOptions = node.onGround && !node.jumpUsed ? 2 : 1;
             int sneakOptions = allowSneak && moving ? 2 : 1;
             List<Float> actionYaws = movingForward ? yaws : limitedYaws(node.yaw, velocityYaw, aimYaw);
             for (float yaw : actionYaws) {
@@ -545,7 +547,7 @@ public final class PathfinderController {
                 + Math.round(node.position.z * 20) + ":" + Math.round(node.velocity.x * 40) + ":"
                 + Math.round(node.velocity.y * 40) + ":" + Math.round(node.velocity.z * 40) + ":"
                 + Math.round(node.yaw / 5.0f) + ":" + node.onGround + ":" + node.sprinting + ":"
-                + node.sneaking;
+                + node.sneaking + ":" + node.jumpUsed;
     }
 
     private static String diversityBucket(Node node) {
@@ -561,8 +563,12 @@ public final class PathfinderController {
     }
 
     private void finishFound(Node result) {
-        restoreOriginal();
         SearchPath path = reconstructPath(result);
+        if (!verifyPath(result, path)) {
+            finishFailure("Candidate rejected: authoritative simulator replay did not reproduce the target landing.");
+            return;
+        }
+        restoreOriginal();
         float[] pitches = optimizePitches(path.sequence, path.positions);
         for (int i = 0; i < path.sequence.size(); i++) {
             InputRow destination = inputData.get(startRow + i);
@@ -585,6 +591,35 @@ public final class PathfinderController {
         onInputsChanged.accept(startRow);
         status = withAcceleratorWarning(withCandidateLimit(String.format(java.util.Locale.ROOT,
                 "Landing found in %d tick(s); inputs and angles written to the TAS.", path.sequence.size())));
+    }
+
+    private boolean verifyPath(Node result, SearchPath path) {
+        Node root = result;
+        while (root.parent != null) root = root.parent;
+        Checkpoint live = originalState;
+        return mc.runOnServerThread(() -> {
+            try {
+                simulator.restoreCheckpoint(root.checkpoint);
+                for (int i = 0; i < path.sequence.size(); i++) {
+                    int rowIndex = startRow + i;
+                    simulator.setBlockPatches(inputData.getBlockOverrides().patchesAtRow(rowIndex));
+                    try {
+                        simulator.applyInput(path.sequence.get(i));
+                        simulator.tick();
+                    } finally {
+                        simulator.setBlockPatches(Collections.<BlockPatch>emptyList());
+                    }
+                    simulator.takeServerSimEvents();
+                }
+                Vec3dCore finalPosition = simulator.getCurrentPosition();
+                return simulator.isCurrentOnGround() && isOverSurface(finalPosition, targetSurface)
+                        && Math.abs(finalPosition.y - targetSurface.max.y) <= LANDING_Y_TOLERANCE;
+            } finally {
+                simulator.setBlockPatches(Collections.<BlockPatch>emptyList());
+                simulator.restoreCheckpoint(live);
+                simulator.takeServerSimEvents();
+            }
+        });
     }
 
     private static SearchPath reconstructPath(Node result) {
@@ -733,6 +768,7 @@ public final class PathfinderController {
         final boolean onGround;
         final boolean sprinting;
         final boolean sneaking;
+        final boolean jumpUsed;
         final float yaw;
         float score;
         boolean landing;
@@ -741,7 +777,7 @@ public final class PathfinderController {
         List<Action> actions;
 
         Node(Checkpoint checkpoint, Node parent, InputRow input, Vec3dCore position, Vec3dCore velocity,
-             boolean onGround, boolean sprinting, boolean sneaking, float yaw) {
+             boolean onGround, boolean sprinting, boolean sneaking, float yaw, boolean jumpUsed) {
             this.checkpoint = checkpoint;
             this.parent = parent;
             this.input = input;
@@ -751,6 +787,7 @@ public final class PathfinderController {
             this.sprinting = sprinting;
             this.sneaking = sneaking;
             this.yaw = yaw;
+            this.jumpUsed = jumpUsed;
         }
 
     }
