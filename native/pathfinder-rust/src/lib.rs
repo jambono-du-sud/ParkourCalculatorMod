@@ -1531,10 +1531,11 @@ impl VoxelShapeGrid {
     #[inline]
     fn find_index(&self, axis: usize, value: f64) -> i32 {
         if self.cube {
-            let scaled = if value * self.sizes[axis] as f64 < -1.0 {
+            let scaled_value = value * self.sizes[axis] as f64;
+            let scaled = if scaled_value < -1.0 {
                 -1.0
             } else {
-                java_min(value * self.sizes[axis] as f64, self.sizes[axis] as f64)
+                java_min(scaled_value, self.sizes[axis] as f64)
             };
             return scaled.floor() as i32;
         }
