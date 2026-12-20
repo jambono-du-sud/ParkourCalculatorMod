@@ -3,8 +3,6 @@ package de.legoshi.parkourcalc.gpu;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
-import static org.junit.Assume.assumeTrue;
-
 public final class RustPhysicsShadowTest {
 
     @Test
@@ -33,7 +31,13 @@ public final class RustPhysicsShadowTest {
 
     @Test
     public void predictsOneDryAirTickThroughJniWhenNativeLibraryIsAvailable() {
-        assumeTrue("Linux x86_64 Rust library is built by processResources",
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        String arch = System.getProperty("os.arch", "").toLowerCase(java.util.Locale.ROOT);
+        boolean linuxX64 = os.contains("linux") && ("amd64".equals(arch) || "x86_64".equals(arch));
+        if (!linuxX64) {
+            return; // Native packaging is intentionally limited to Linux x86_64.
+        }
+        assertTrue("Linux x86_64 native resource must be packaged and loadable",
                 RustPathfinderRanking.ensureNativeLoaded());
 
         double[] state = {
