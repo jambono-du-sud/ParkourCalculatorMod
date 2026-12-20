@@ -97,34 +97,54 @@ public final class RustPhysicsShadow {
      *
      * @param state current velocity and player AABB, nine doubles
      * @param options the 40-value options vector described above
-     * @param collisionBoxes world-space AABBs flattened into groups of six
+     * @param initialCollisionBoxes world-space AABBs for the initial swept query
+     * @param stepCollisionBoxes world-space AABBs for the larger step-up query
      * @return the 19-value result vector, or null when the native library is unavailable
      */
     public static double[] predictDryAirTick(
             double[] state,
             double[] options,
-            double[] collisionBoxes) {
+            double[] initialCollisionBoxes,
+            double[] stepCollisionBoxes) {
         if (state == null || state.length != STATE_LENGTH) {
             throw new IllegalArgumentException("state must contain exactly " + STATE_LENGTH + " values");
         }
         if (options == null || options.length != OPTIONS_LENGTH) {
             throw new IllegalArgumentException("options must contain exactly " + OPTIONS_LENGTH + " values");
         }
-        if (collisionBoxes == null || collisionBoxes.length % COLLISION_BOX_WIDTH != 0) {
-            throw new IllegalArgumentException("collisionBoxes length must be divisible by " + COLLISION_BOX_WIDTH);
-        }
+        validateCollisionBoxes(initialCollisionBoxes, "initialCollisionBoxes");
+        validateCollisionBoxes(stepCollisionBoxes, "stepCollisionBoxes");
         if (!RustPathfinderRanking.ensureNativeLoaded()) {
             return null;
         }
-        double[] result = simulateDryAirTickNative(state, options, collisionBoxes);
+        double[] result = simulateDryAirTickNative(state, options, initialCollisionBoxes, stepCollisionBoxes);
         if (result == null || result.length != RESULT_LENGTH) {
             throw new IllegalStateException("Rust physics bridge returned an invalid result");
         }
         return result;
     }
 
+    /**
+     * Convenience overload for callers that intentionally use the same boxes
+     * for both sweeps. Prefer the four-argument overload when the step query
+     * can discover additional geometry (for example, overhead blocks).
+     */
+    public static double[] predictDryAirTick(
+            double[] state,
+            double[] options,
+            double[] collisionBoxes) {
+        return predictDryAirTick(state, options, collisionBoxes, collisionBoxes);
+    }
+
+    private static void validateCollisionBoxes(double[] boxes, String name) {
+        if (boxes == null || boxes.length % COLLISION_BOX_WIDTH != 0) {
+            throw new IllegalArgumentException(name + " length must be divisible by " + COLLISION_BOX_WIDTH);
+        }
+    }
+
     private static native double[] simulateDryAirTickNative(
             double[] state,
             double[] options,
-            double[] collisionBoxes);
+            double[] initialCollisionBoxes,
+            double[] stepCollisionBoxes);
 }
