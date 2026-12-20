@@ -559,7 +559,7 @@ public final class PathfinderController {
         return Math.round(node.position.x * 2.0) + ":" + Math.round(node.position.y * 2.0) + ":"
                 + Math.round(node.position.z * 2.0) + ":" + velocityHeading + ":" + velocitySpeed + ":"
                 + Math.round(node.yaw / 45.0f) + ":" + node.onGround + ":" + node.sprinting + ":"
-                + node.sneaking;
+                + node.sneaking + ":" + node.jumpUsed;
     }
 
     private void finishFound(Node result) {
