@@ -807,6 +807,91 @@ pub fn scale_by_block_speed(state: &mut MotionState, factor: f32) {
     state.vz *= factor;
 }
 
+
+/// Inputs to the native post-collision restitution phase.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MovementRestitutionInput {
+    pub suppressing_bounce: bool,
+    pub entity_bounciness: f64,
+    pub collided_x: bool,
+    pub collided_z: bool,
+    pub vertical_collision: bool,
+    pub collision_below: bool,
+    pub suppressing_landing_bounce: bool,
+    pub block_suppresses_bounce: bool,
+    pub block_bounciness: f32,
+    pub living_entity: bool,
+    pub resolved_y: f64,
+    pub effective_gravity: f64,
+    pub air_drag: f32,
+}
+
+/// Result of Entity.move restitution. The caller owns world effects, events and syncing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MovementRestitutionResult {
+    pub bounce: f64,
+    pub emitted: bool,
+}
+
+/// LivingEntity/Entity post-collision restitution, excluding world callbacks.
+/// If a bounce is emitted, `bounce_on` is called exactly once and may adjust
+/// the resulting velocity before it is stored.
+pub fn restitute_movement(
+    state: &mut MotionState,
+    input: MovementRestitutionInput,
+    mut bounce_on: impl FnMut(MotionState) -> MotionState,
+) -> MovementRestitutionResult {
+    let old = *state;
+    let mut bounce = if input.suppressing_bounce {
+        0.0
+    } else {
+        input.entity_bounciness
+    };
+
+    let mut velocity = old;
+    if input.collided_x {
+        velocity.vx = -old.vx * bounce;
+    }
+    if input.collided_z {
+        velocity.vz = -old.vz * bounce;
+    }
+    let mut emit = bounce > 0.0 && (input.collided_x || input.collided_z);
+
+    if input.vertical_collision {
+        if input.collision_below {
+            if -old.vy <= input.effective_gravity
+                || input.suppressing_landing_bounce
+                || input.block_suppresses_bounce
+            {
+                bounce = 0.0;
+            } else {
+                let mut block = input.block_bounciness;
+                if !input.living_entity {
+                    block *= 0.8f32;
+                }
+                bounce = java_max(bounce, f64::from(block));
+            }
+        }
+
+        let (gravity, drag) = if bounce > 0.0 {
+            let fraction = input.resolved_y / old.vy;
+            let gravity = fraction * input.effective_gravity;
+            let drag = 1.0 + fraction * (f64::from(input.air_drag) - 1.0);
+            emit = true;
+            (gravity, drag)
+        } else {
+            (0.0, 1.0)
+        };
+        velocity.vy = (gravity - old.vy) * drag * bounce;
+    }
+
+    if emit {
+        velocity = bounce_on(velocity);
+    }
+    *state = velocity;
+    MovementRestitutionResult { bounce, emitted: emit }
+}
+
 /// Step-aware AABB movement with a collision provider queried for each
 /// swept region. The provider should return world-space boxes intersecting
 /// the supplied bounds, in deterministic order for each query.
@@ -1668,6 +1753,165 @@ mod tests {
         assert_eq!(state.vy, f64::from(0.04f32));
     }
 
+
+
+    fn restitution_input() -> MovementRestitutionInput {
+        MovementRestitutionInput {
+            suppressing_bounce: false,
+            entity_bounciness: 0.8,
+            collided_x: false,
+            collided_z: false,
+            vertical_collision: false,
+            collision_below: false,
+            suppressing_landing_bounce: false,
+            block_suppresses_bounce: false,
+            block_bounciness: 0.6,
+            living_entity: true,
+            resolved_y: -0.5,
+            effective_gravity: 0.08,
+            air_drag: 0.91,
+        }
+    }
+
+    #[test]
+    fn horizontal_restitution_reverses_only_collided_axes() {
+        let mut state = MotionState { vx: 0.4, vy: -0.2, vz: -0.6 };
+        let mut called = false;
+        let mut input = restitution_input();
+        input.collided_x = true;
+
+        let result = restitute_movement(&mut state, input, |velocity| {
+            called = true;
+            velocity
+        });
+
+        assert_eq!(state.vx, -0.32);
+        assert_eq!(state.vy, -0.2);
+        assert_eq!(state.vz, -0.6);
+        assert!(result.emitted);
+        assert_eq!(result.bounce, 0.8);
+        assert!(called);
+    }
+
+    #[test]
+    fn vertical_landing_restitution_uses_resolved_fraction_gravity_and_drag() {
+        let mut state = MotionState { vx: 0.0, vy: -1.0, vz: 0.0 };
+        let mut input = restitution_input();
+        input.vertical_collision = true;
+        input.collision_below = true;
+        input.resolved_y = -0.5;
+
+        let result = restitute_movement(&mut state, input, |velocity| velocity);
+        let fraction = 0.5f64;
+        let gravity = fraction * 0.08;
+        let drag = 1.0 + fraction * (f64::from(0.91f32) - 1.0);
+        let expected = (gravity - (-1.0)) * drag * 0.8;
+        assert!((state.vy - expected).abs() < 1.0e-12);
+        assert!(result.emitted);
+        assert_eq!(result.bounce, 0.8);
+    }
+
+    #[test]
+    fn block_bounciness_can_raise_entity_bounciness() {
+        let mut state = MotionState { vx: 0.0, vy: -1.0, vz: 0.0 };
+        let mut input = restitution_input();
+        input.vertical_collision = true;
+        input.collision_below = true;
+        input.resolved_y = -0.5;
+        input.block_bounciness = 1.2;
+
+        let result = restitute_movement(&mut state, input, |velocity| velocity);
+        assert_eq!(result.bounce, 1.2);
+        assert!(state.vy > 1.0);
+    }
+
+    #[test]
+    fn non_living_entities_scale_block_restitution_by_point_eight() {
+        let mut state = MotionState { vx: 0.0, vy: -1.0, vz: 0.0 };
+        let mut input = restitution_input();
+        input.vertical_collision = true;
+        input.collision_below = true;
+        input.resolved_y = -0.5;
+        input.living_entity = false;
+        input.block_bounciness = 1.0;
+
+        let result = restitute_movement(&mut state, input, |velocity| velocity);
+        assert_eq!(result.bounce, 0.8);
+    }
+
+    #[test]
+    fn landing_bounce_is_disabled_by_gravity_or_suppression() {
+        for (gravity, landing_suppression, block_suppression) in [
+            (0.08, true, false),
+            (0.08, false, true),
+            (2.0, false, false),
+        ] {
+            let mut state = MotionState { vx: 0.0, vy: -1.0, vz: 0.0 };
+            let mut input = restitution_input();
+            input.vertical_collision = true;
+            input.collision_below = true;
+            input.resolved_y = -0.5;
+            input.effective_gravity = gravity;
+            input.suppressing_landing_bounce = landing_suppression;
+            input.block_suppresses_bounce = block_suppression;
+
+            let result = restitute_movement(&mut state, input, |velocity| velocity);
+            assert_eq!(result.bounce, 0.0);
+            assert!(!result.emitted);
+            assert_eq!(state.vy, 0.0);
+        }
+    }
+
+    #[test]
+    fn vertical_collision_without_landing_uses_entity_bounciness() {
+        let mut state = MotionState { vx: 0.0, vy: -1.0, vz: 0.0 };
+        let mut input = restitution_input();
+        input.vertical_collision = true;
+        input.collision_below = false;
+        input.resolved_y = -0.5;
+
+        let result = restitute_movement(&mut state, input, |velocity| velocity);
+        assert_eq!(result.bounce, 0.8);
+        assert!(result.emitted);
+        assert!(state.vy > 0.0);
+    }
+
+    #[test]
+    fn horizontal_collision_emits_only_when_bounce_is_positive() {
+        let mut state = MotionState { vx: 0.4, vy: 0.0, vz: 0.0 };
+        let mut input = restitution_input();
+        input.collided_x = true;
+        input.suppressing_bounce = true;
+        let mut calls = 0;
+
+        let result = restitute_movement(&mut state, input, |velocity| {
+            calls += 1;
+            velocity
+        });
+        assert!(!result.emitted);
+        assert_eq!(calls, 0);
+        assert_eq!(state.vx, -0.0);
+    }
+
+    #[test]
+    fn bounce_callback_can_adjust_velocity_and_runs_once() {
+        let mut state = MotionState { vx: 0.4, vy: -0.2, vz: 0.0 };
+        let mut input = restitution_input();
+        input.collided_x = true;
+        let mut calls = 0;
+
+        let result = restitute_movement(&mut state, input, |mut velocity| {
+            calls += 1;
+            velocity.vx *= 0.5;
+            velocity.vy = 0.123;
+            velocity
+        });
+
+        assert!(result.emitted);
+        assert_eq!(calls, 1);
+        assert_eq!(state.vx, -0.16);
+        assert_eq!(state.vy, 0.123);
+    }
 
     #[test]
     fn default_flying_speed_matches_living_entity() {
