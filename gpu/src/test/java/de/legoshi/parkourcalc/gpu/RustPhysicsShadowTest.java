@@ -1,0 +1,77 @@
+package de.legoshi.parkourcalc.gpu;
+
+import org.junit.Test;
+
+import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
+
+public final class RustPhysicsShadowTest {
+
+    @Test
+    public void rejectsInvalidInputLayoutsBeforeLoadingNativeCode() {
+        try {
+            RustPhysicsShadow.predictDryAirTick(new double[8], new double[40], new double[0]);
+            fail("Expected invalid state length to be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("state"));
+        }
+
+        try {
+            RustPhysicsShadow.predictDryAirTick(new double[9], new double[39], new double[0]);
+            fail("Expected invalid options length to be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("options"));
+        }
+
+        try {
+            RustPhysicsShadow.predictDryAirTick(new double[9], new double[40], new double[5]);
+            fail("Expected incomplete collision box to be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("collisionBoxes"));
+        }
+    }
+
+    @Test
+    public void predictsOneDryAirTickThroughJniWhenNativeLibraryIsAvailable() {
+        assumeTrue("Linux x86_64 Rust library is built by processResources",
+                RustPathfinderRanking.ensureNativeLoaded());
+
+        double[] state = {
+                0.0, 0.0, 0.0,
+                -0.3, 0.0, -0.3,
+                0.3, 1.8, 0.3
+        };
+        double[] options = new double[RustPhysicsShadow.OPTIONS_LENGTH];
+        options[2] = 1.0;       // forward movement input
+        options[3] = 0.0;       // yaw
+        options[6] = 0.42;      // jump strength
+        options[7] = 1.0;       // block jump factor
+        options[8] = -1.0;      // no Jump Boost
+        options[10] = 0.1;      // movement speed
+        options[11] = 0.02;     // flying speed while airborne
+        options[12] = 0.6;      // block friction (unused while airborne)
+        options[13] = 1.0;      // friction modifier
+        options[14] = 0.08;     // gravity
+        options[17] = 1.0;      // air drag modifier
+        options[19] = -1.0;     // no Levitation
+        options[21] = 0.6;      // max step height
+        options[30] = 1.0;      // support chunk loaded
+        options[31] = 64.0;     // player Y
+        options[32] = -64.0;    // minimum build height
+        options[33] = 1.0;      // block speed factor
+        options[35] = 0.0;      // entity bounciness
+        options[38] = 0.0;      // block bounciness
+        options[39] = 1.0;      // living entity
+        double[] result = RustPhysicsShadow.predictDryAirTick(state, options, new double[0]);
+
+        assertNotNull(result);
+        assertEquals(RustPhysicsShadow.RESULT_LENGTH, result.length);
+        assertEquals(0.0, result[RustPhysicsShadow.RESULT_VX], 1.0e-12);
+        assertEquals(-0.08 * (double) 0.98f, result[RustPhysicsShadow.RESULT_VY], 1.0e-10);
+        assertEquals(0.02 * (double) 0.91f, result[RustPhysicsShadow.RESULT_VZ], 1.0e-10);
+        assertEquals(0.02, result[RustPhysicsShadow.RESULT_REQUESTED_Z], 1.0e-12);
+        assertEquals(0.02, result[RustPhysicsShadow.RESULT_RESOLVED_Z], 1.0e-12);
+        assertEquals(0.0, result[RustPhysicsShadow.RESULT_HORIZONTAL_COLLISION], 0.0);
+        assertEquals(0.0, result[RustPhysicsShadow.RESULT_VERTICAL_COLLISION], 0.0);
+    }
+}
