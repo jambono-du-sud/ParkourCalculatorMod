@@ -1569,14 +1569,14 @@ mod tests {
         let airborne = water_travel_values(false, 0.8, 0.5, false, 0.1, false);
         assert_eq!(airborne.acceleration, 0.04);
         let dolphin = water_travel_values(false, 0.8, 0.5, true, 0.1, true);
-        assert_eq!(dolphin.horizontal_drag, 0.96);
+        assert_eq!(dolphin.horizontal_drag, f64::from(0.96f32));
     }
 
     #[test]
     fn water_sprinting_starts_with_nine_tenths_drag() {
         let values = water_travel_values(true, 0.7, 0.0, true, 0.1, false);
         assert_eq!(values.acceleration, 0.02);
-        assert_eq!(values.horizontal_drag, 0.9);
+        assert_eq!(values.horizontal_drag, f64::from(0.9f32));
     }
 
     #[test]
@@ -1614,9 +1614,9 @@ mod tests {
         let values = water_travel_values(false, 0.8, 0.0, true, 0.1, false);
         let mut state = MotionState { vx: 0.2, vy: -0.5, vz: -0.4 };
         dragged_fluid_velocity(&mut state, values, true, true);
-        assert!((state.vy - 0.16).abs() < 1.0e-12);
-        assert!((state.vx - 0.2 * 0.8).abs() < 1.0e-12);
-        assert!((state.vz + 0.4 * 0.8).abs() < 1.0e-12);
+        assert_eq!(state.vy, 0.2 * f64::from(0.8f32));
+        assert_eq!(state.vx, 0.2 * f64::from(0.8f32));
+        assert_eq!(state.vz, -0.4 * f64::from(0.8f32));
     }
 
     #[test]
@@ -1646,7 +1646,8 @@ mod tests {
         });
         assert!(jumped);
         assert_eq!(state.vy, f64::from(0.3f32));
-        assert_eq!(seen, Some(MotionDelta { x: 0.1, y: -0.1, z: 0.3 }));
+        let expected_probe_y = -0.2 + f64::from(0.6f32) - 64.0 + 63.5;
+        assert_eq!(seen, Some(MotionDelta { x: 0.1, y: expected_probe_y, z: 0.3 }));
 
         let mut blocked = MotionState { vx: 0.1, vy: -0.2, vz: 0.3 };
         assert!(!jump_out_of_fluid(&mut blocked, true, 64.0, 63.5, |_| false));
