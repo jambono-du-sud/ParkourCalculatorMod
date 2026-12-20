@@ -15,6 +15,7 @@ Relevant upstream files at that pinned commit:
 - `crates/horizon-world/src/living_fluid.rs`
 - `crates/horizon-world/src/player_travel.rs`
 - `crates/horizon-world/src/entity_move.rs`
+- `crates/horizon-world/src/movement_restitution.rs`
 - `crates/horizon-core/src/geometry/trig.rs`
 - `crates/horizon-core/src/geometry/movement.rs`
 - `crates/horizon-core/src/geometry/shape.rs`
@@ -28,8 +29,9 @@ velocity constraints, post-movement air drag, selected player swimming/flight
 calculations, selected water/lava travel parameters and velocity updates,
 fluid falling correction and exit impulses, ridden-vehicle buoyancy, the
 unloaded-client-chunk vertical fallback, post-collision climb/powder-snow
-impulse, Entity.move collision flags and block-speed scaling,
-axis-ordered collision resolution against rectangular AABBs, and a bounded
+impulse, Entity.move collision flags and block-speed scaling, horizontal and
+vertical bounce restitution with block-specific multipliers, axis-ordered
+collision resolution against rectangular AABBs, and a bounded
 step-up attempt that recollects AABBs for its expanded query.
 
 It does not include Horizon's complete voxel-shape collision engine, vanilla
