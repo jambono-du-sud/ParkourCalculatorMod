@@ -44,7 +44,7 @@ jobs:
 
       - name: Build core and Fabric for Minecraft 26.3
         env:
-          VERSION: "1.19.2-tas-simulation"
+          VERSION: "1.19.3-tas-rollback"
         run: |
           chmod +x ./gradlew
           ./gradlew :core:build :loader-fabric:26.3:build \
@@ -54,7 +54,7 @@ jobs:
 
       - name: Collect release JAR
         env:
-          VERSION: "1.19.2-tas-simulation"
+          VERSION: "1.19.3-tas-rollback"
         run: |
           mkdir -p release-jars
           JAR="loader-fabric/versions/26.3/build/libs/pkc-fabric-26.3-${VERSION}.jar"
@@ -65,7 +65,7 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: "v1.19.2-tas-simulation"
+          TAG: "v1.19.3-tas-rollback"
         run: |
           git fetch origin refs/heads/baseline/minecraft-26.3
           TARGET_SHA="$(git rev-parse FETCH_HEAD)"
@@ -74,6 +74,6 @@ jobs:
           fi
           gh release create "$TAG" release-jars/*.jar \
             --target "$TARGET_SHA" \
-            --title "Parkour Calculator 1.19.2-tas-simulation — Minecraft 26.3" \
-            --notes "Préversion Fabric pour Minecraft 26.3. Inclut l'auto-visée X, la simulation d'inventaire/hotbar, le placement et la casse de blocs, la chute des blocs gravitaires et leur surbrillance TAS." \
+            --title "Parkour Calculator 1.19.3-tas-rollback — Minecraft 26.3" \
+            --notes "Préversion Fabric pour Minecraft 26.3. Inclut l'auto-visée X, la simulation d'inventaire/hotbar, le placement et la casse de blocs, la chute des blocs gravitaires, leur surbrillance TAS et le rollback K des changements de blocs/redstone du playback solo." \
             --prerelease
