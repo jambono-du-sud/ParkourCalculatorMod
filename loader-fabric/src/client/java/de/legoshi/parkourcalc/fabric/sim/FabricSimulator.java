@@ -306,11 +306,11 @@ public final class FabricSimulator extends LazyEntitySimulator<SimulatorEntity> 
             //? if >=26.1 {
             e.advanceTasFallingBlocks();
             //?}
-            e.beginSubtickCapture();
-            e.tick();
             //? if >=26.1 {
             e.applyTasBlockActions(lastRow);
             //?}
+            e.beginSubtickCapture();
+            e.tick();
             return;
         }
         pair.beginTick(e, lastRow);
