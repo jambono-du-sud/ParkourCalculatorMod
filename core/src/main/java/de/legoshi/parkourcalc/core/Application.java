@@ -268,6 +268,7 @@ public final class Application {
                 this::setStartToPlayer, playback, mc, boxController, this::pushHudMessage
         );
         inputOverlay.setShortcutsEnabled(() -> imgui.ImGui.isWindowFocused(imgui.flag.ImGuiFocusedFlags.RootAndChildWindows));
+        inputOverlay.setAimSelectedTick(this::aimSelectedTick);
         inputOverlay.setUnloadedChunkWarning(() -> simulatedInUnloadedChunks);
         inputOverlay.setRowFlags(() -> settings.viewOnejumpSetup || settings.viewOnejumpKeys || settings.viewTurnProfile,
                 new InputOverlay.RowFlag("Keys", "Onejump: an attempt must press exactly these keys at this tick. Drag to paint."
@@ -595,7 +596,11 @@ public final class Application {
     private void runSimulationPreview(int maxRows) {
         if (senseSearch != null) senseSearch.invalidate();
         if (!mc.isReady() || !saveController.isSessionActive()) return;
-        List<TickState> path = mc.runOnServerThread(() -> runner.simulateUpTo(inputData, maxRows));
+        List<TickState> path = mc.runOnServerThread(() -> {
+            List<TickState> result = runner.simulateUpTo(inputData, maxRows);
+            blockOverrideWorld.setTasPlacedBlocks(simulator.getSimulatedBlockPatches());
+            return result;
+        });
         boxController.clearAll();
         for (TickState s : path) {
             boxController.add(s);
@@ -641,6 +646,7 @@ public final class Application {
             int firstChunk = slices ? sliceAfter : PROGRESSIVE_SIM_CHUNK;
             List<TickState> firstPath = mc.runOnServerThread(() -> {
                 runner.beginProgressive(incremental ? dirtyTick : -1, inputData, firstChunk);
+                blockOverrideWorld.setTasPlacedBlocks(simulator.getSimulatedBlockPatches());
                 return new ArrayList<>(runner.getPath());
             });
             if (incremental) {
@@ -662,9 +668,13 @@ public final class Application {
             Perf.stop("runSimulation", t0);
             return;
         }
-        List<TickState> path = mc.runOnServerThread(() -> dirtyTick < 0
-                ? runner.simulate(inputData)
-                : runner.simulateFrom(dirtyTick, inputData));
+        List<TickState> path = mc.runOnServerThread(() -> {
+            List<TickState> result = dirtyTick < 0
+                    ? runner.simulate(inputData)
+                    : runner.simulateFrom(dirtyTick, inputData);
+            blockOverrideWorld.setTasPlacedBlocks(simulator.getSimulatedBlockPatches());
+            return result;
+        });
         if (DebugFlags.COMPARE_PARTIAL_SIM && dirtyTick >= 0) {
             Vec3dCore startPos = runner.getStartPosition();
             Vec3dCore startVel = runner.getStartVelocity();
@@ -674,7 +684,9 @@ public final class Application {
                 runner.setStartPosition(startPos);
                 runner.setStartVelocity(startVel);
                 runner.setStartYaw(startYaw);
-                return runner.simulate(inputData);
+                List<TickState> result = runner.simulate(inputData);
+                blockOverrideWorld.setTasPlacedBlocks(simulator.getSimulatedBlockPatches());
+                return result;
             });
             DebugFlags.compareAndLog(path, fresh, dirtyTick);
             path = fresh;
@@ -723,8 +735,11 @@ public final class Application {
 
     private void tickProgressiveSimulation() {
         if (!runner.isProgressiveActive() || !mc.isReady() || !saveController.isSessionActive()) return;
-        mc.runOnServerThread(() -> progressiveInSlices && !finishing
-                ? runner.stepProgressiveFor(ROUTE_SLICE_NANOS) : runner.stepProgressive(PROGRESSIVE_SIM_CHUNK));
+        mc.runOnServerThread(() -> {
+            if (progressiveInSlices && !finishing) runner.stepProgressiveFor(ROUTE_SLICE_NANOS);
+            else runner.stepProgressive(PROGRESSIVE_SIM_CHUNK);
+            blockOverrideWorld.setTasPlacedBlocks(simulator.getSimulatedBlockPatches());
+        });
         long now = System.nanoTime();
         if (!progressiveInSlices || !runner.isProgressiveActive() || now - slicesShownAt > ROUTE_SLICES_SHOWN_NANOS) {
             slicesShownAt = now;
@@ -999,6 +1014,28 @@ public final class Application {
     private void handleStartYawChange(float yaw) {
         runner.setStartYaw(yaw);
         onUserChange(-1);
+    }
+
+    private void aimSelectedTick(int rowIndex) {
+        finishProgressiveSimulationNow();
+        if (rowIndex < 0 || rowIndex >= inputData.getRows().size() || rowIndex + 1 >= boxController.size()) return;
+        BlockOverrideCheck.Aim aim = BlockOverrideCheck.aimAtReachableBlock(inputData, boxController, blockReach, rowIndex);
+        if (aim == null) {
+            pushHudMessage("No block in reach for tick " + (rowIndex + 1), HudMessageStyle.COLOR_WARN);
+            return;
+        }
+        InputRow row = inputData.getRows().get(rowIndex);
+        row.setYaw(aim.yaw);
+        row.setYawLocked(true);
+        row.setPitch(aim.pitch);
+        row.setPitchLocked(true);
+        onUserChange(rowIndex);
+        finishProgressiveSimulationNow();
+        if (BlockOverrideCheck.confirmsAim(inputData, boxController, blockReach, rowIndex, aim)) {
+            pushHudMessage("Aim locked · block confirmed at tick " + (rowIndex + 1), HudMessageStyle.COLOR_OK);
+        } else {
+            pushHudMessage("Aim locked, but the resimulated ray missed the original block", HudMessageStyle.COLOR_WARN);
+        }
     }
 
     private void handleTickYawChange(int rowIndex, float absoluteYaw) {

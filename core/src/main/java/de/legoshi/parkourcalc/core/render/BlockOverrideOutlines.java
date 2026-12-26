@@ -4,6 +4,7 @@ import de.legoshi.parkourcalc.core.BlockOverrideWorld;
 import de.legoshi.parkourcalc.core.ports.BoxRenderer;
 import de.legoshi.parkourcalc.core.sim.AABB;
 import de.legoshi.parkourcalc.core.sim.BlockOverride;
+import de.legoshi.parkourcalc.core.sim.BlockPatch;
 import de.legoshi.parkourcalc.core.sim.Vec3dCore;
 import de.legoshi.parkourcalc.core.ui.BoxStyle;
 import de.legoshi.parkourcalc.core.ui.Settings;
@@ -23,7 +24,9 @@ public final class BlockOverrideOutlines {
     public static boolean shouldRender(Settings settings, BlockOverrideWorld world) {
         if (world == null || !world.isAvailable()) return false;
         if (world.isReplaying() && !settings.blockOverrideOutlinesDuringReplay) return false;
-        return world.preview() != null || (settings.viewBlockOverrides && !world.rows().isEmpty());
+        return world.preview() != null
+                || (settings.highlightTasPlacedBlocks && !world.tasPlacedBlocks().isEmpty())
+                || (settings.viewBlockOverrides && !world.rows().isEmpty());
     }
 
     public static void render(BoxRenderer faces, Settings settings, BlockOverrideWorld world) {
@@ -33,9 +36,14 @@ public final class BlockOverrideOutlines {
         if (preview != null) {
             cube(faces, preview[0], preview[1], preview[2], world.previewArgb(), false, thickness * PREVIEW_SCALE);
         }
+        int placed = BoxStyle.blockOverridePlacedArgb(settings);
+        if (settings.highlightTasPlacedBlocks) {
+            for (BlockPatch block : world.tasPlacedBlocks()) {
+                shape(faces, world.shape(block.block), block.x, block.y, block.z, placed, false, thickness);
+            }
+        }
         if (!settings.viewBlockOverrides) return;
         int row = world.viewRow();
-        int placed = BoxStyle.blockOverridePlacedArgb(settings);
         int ahead = BoxStyle.blockOverrideAheadArgb(settings);
         int selected = BoxStyle.blockOverrideSelectedArgb(settings);
         BlockOverride chosen = world.selected();

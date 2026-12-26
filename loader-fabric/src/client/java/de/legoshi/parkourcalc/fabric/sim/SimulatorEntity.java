@@ -3,6 +3,7 @@ package de.legoshi.parkourcalc.fabric.sim;
 import com.mojang.authlib.GameProfile;
 import de.legoshi.parkourcalc.core.anglesolver.FlowVector;
 import de.legoshi.parkourcalc.core.anglesolver.Medium;
+import de.legoshi.parkourcalc.core.sim.BlockPatch;
 import de.legoshi.parkourcalc.core.sim.StartResumeState;
 import de.legoshi.parkourcalc.core.sim.SubtickPath;
 import de.legoshi.parkourcalc.core.sim.Vec3dCore;
@@ -28,6 +29,19 @@ import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Player;
 //? if <1.21.2
 //import net.minecraft.world.item.enchantment.EnchantmentHelper;
+//? if >=26.1 {
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+//?}
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.Fluid;
@@ -40,6 +54,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 //? if >=1.21.2
 import java.util.HashMap;
 import java.util.List;
@@ -72,6 +87,10 @@ public class SimulatorEntity extends Player {
     private int tickSoulsandCells;
     private FlowVector tickFlow = FlowVector.NONE;
     private boolean tickInWater;
+    //? if >=26.1 {
+    private final Map<BlockPos, TasBlock> tasBlocks = new LinkedHashMap<BlockPos, TasBlock>();
+    private static final int FALLING_BLOCK_DELAY = 2;
+    //?}
 
     public double getLastCollisionAngleDegrees() {
         return lastCollisionAngleDegrees;
@@ -126,6 +145,9 @@ public class SimulatorEntity extends Player {
     }
 
     public void resetPlayer(StartResumeState resume) {
+        //? if >=26.1 {
+        tasBlocks.clear();
+        //?}
         this.noPhysics = true;
         this.removeAllEffects();
         this.clearFire();
@@ -152,6 +174,153 @@ public class SimulatorEntity extends Player {
             applyResume(resume);
         }
     }
+
+//? if >=26.1 {
+    /** Exposes TAS edits, including air patches created by block breaking. */
+    public List<BlockPatch> tasBlockPatches() {
+        List<BlockPatch> out = new ArrayList<BlockPatch>(tasBlocks.size());
+        for (Map.Entry<BlockPos, TasBlock> entry : tasBlocks.entrySet()) {
+            BlockPos pos = entry.getKey();
+            out.add(new BlockPatch(pos.getX(), pos.getY(), pos.getZ(),
+                    BlockOverridePlacer.describe(entry.getValue().state)));
+        }
+        return out;
+    }
+
+    /** Non-air edits are the blocks that the optional world overlay highlights. */
+    public List<BlockPatch> tasPlacedBlockPatches() {
+        List<BlockPatch> out = new ArrayList<BlockPatch>(tasBlocks.size());
+        for (Map.Entry<BlockPos, TasBlock> entry : tasBlocks.entrySet()) {
+            if (entry.getValue().state.isAir()) continue;
+            BlockPos pos = entry.getKey();
+            out.add(new BlockPatch(pos.getX(), pos.getY(), pos.getZ(),
+                    BlockOverridePlacer.describe(entry.getValue().state)));
+        }
+        return out;
+    }
+
+    /** Applies the two-tick scheduled fall used by falling blocks placed in the TAS. */
+    public void advanceTasFallingBlocks() {
+        if (tasBlocks.isEmpty()) return;
+        List<Map.Entry<BlockPos, TasBlock>> scheduled = new ArrayList<Map.Entry<BlockPos, TasBlock>>(tasBlocks.entrySet());
+        for (Map.Entry<BlockPos, TasBlock> entry : scheduled) {
+            BlockPos from = entry.getKey();
+            TasBlock block = tasBlocks.get(from);
+            if (block == null || block.ticksUntilFall <= 0
+                    || !this.level().getBlockState(from).equals(block.state)) continue;
+            int remaining = block.ticksUntilFall - 1;
+            if (remaining > 0) {
+                tasBlocks.put(from, new TasBlock(block.state, remaining));
+                continue;
+            }
+            BlockPos landing = from;
+            while (landing.getY() > this.level().getMinY()
+                    && FallingBlock.isFree(this.level().getBlockState(landing.below()))) {
+                landing = landing.below();
+            }
+            if (!landing.equals(from)) {
+                this.level().setBlock(from, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                this.level().setBlock(landing, block.state, Block.UPDATE_ALL);
+                tasBlocks.put(from, new TasBlock(Blocks.AIR.defaultBlockState(), 0));
+                tasBlocks.put(landing, new TasBlock(block.state, 0));
+            } else {
+                tasBlocks.put(from, new TasBlock(block.state, 0));
+            }
+        }
+    }
+
+    /** Executes each tick's hotbar selection and block-click inputs against the simulated inventory. */
+    public void applyTasBlockActions(InputRow row) {
+        if (row == null) return;
+        int hotbar = row.getHotbarSlot();
+        if (hotbar > 0 && hotbar <= 9) this.getInventory().setSelectedSlot(hotbar - 1);
+        if (row.isKeyActive(InputRow.Key.LEFT_CLICK)) simulateTasBreak();
+        if (row.isKeyActive(InputRow.Key.RIGHT_CLICK)) simulateTasPlace();
+    }
+
+    private BlockHitResult tasBlockHit() {
+        Vec3 eye = this.getEyePosition();
+        Vec3 end = eye.add(this.getLookAngle().scale(this.blockInteractionRange()));
+        BlockHitResult hit = this.level().clip(new ClipContext(
+                eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, this));
+        return hit.getType() == HitResult.Type.BLOCK ? hit : null;
+    }
+
+    private void simulateTasPlace() {
+        ItemStack held = this.getInventory().getSelectedItem();
+        if (held.isEmpty() || !(held.getItem() instanceof BlockItem blockItem)) return;
+        BlockHitResult hit = tasBlockHit();
+        if (hit == null) return;
+        Map<BlockPos, BlockState> before = snapshotTasRegion(hit.getBlockPos());
+        BlockPlaceContext context = new BlockPlaceContext(this, InteractionHand.MAIN_HAND, held, hit);
+        blockItem.place(context);
+        recordTasRegionChanges(before);
+    }
+
+    private Map<BlockPos, BlockState> snapshotTasRegion(BlockPos center) {
+        Map<BlockPos, BlockState> before = new LinkedHashMap<BlockPos, BlockState>();
+        for (int x = -2; x <= 2; x++) {
+            for (int y = -2; y <= 2; y++) {
+                for (int z = -2; z <= 2; z++) {
+                    BlockPos pos = center.offset(x, y, z);
+                    if (pos.getY() < this.level().getMinY() || pos.getY() > this.level().getMaxY()) continue;
+                    before.put(pos, this.level().getBlockState(pos));
+                }
+            }
+        }
+        return before;
+    }
+
+    private void recordTasRegionChanges(Map<BlockPos, BlockState> before) {
+        for (Map.Entry<BlockPos, BlockState> entry : before.entrySet()) {
+            BlockState after = this.level().getBlockState(entry.getKey());
+            if (!after.equals(entry.getValue())) {
+                int delay = after.getBlock() instanceof FallingBlock ? FALLING_BLOCK_DELAY : 0;
+                tasBlocks.put(entry.getKey(), new TasBlock(after, delay));
+            }
+        }
+    }
+
+    private void simulateTasBreak() {
+        BlockHitResult hit = tasBlockHit();
+        if (hit == null) return;
+        BlockPos pos = hit.getBlockPos();
+        BlockState state = this.level().getBlockState(pos);
+        if (state.isAir()) return;
+        ItemStack tool = this.getInventory().getSelectedItem();
+        BlockState breakingState = state.getBlock().playerWillDestroy(this.level(), pos, state, this);
+        List<ItemStack> drops = new ArrayList<ItemStack>();
+        if (!this.getAbilities().instabuild) {
+            //? if >=26.1 {
+            if (this.level() instanceof ServerLevel serverLevel) {
+                drops.addAll(Block.getDrops(breakingState, serverLevel, pos, this.level().getBlockEntity(pos), this, tool));
+            } else {
+                ItemStack fallback = breakingState.getBlock().asItem().getDefaultInstance();
+                if (!fallback.isEmpty()) drops.add(fallback);
+            }
+            //?} else {
+            /*ItemStack fallback = breakingState.getBlock().asItem().getDefaultInstance();
+            if (!fallback.isEmpty()) drops.add(fallback);
+            *///?}
+        }
+        if (this.level().setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)) {
+            for (ItemStack drop : drops) {
+                if (!drop.isEmpty()) this.getInventory().add(drop.copy());
+            }
+            tasBlocks.put(pos, new TasBlock(Blocks.AIR.defaultBlockState(), 0));
+        }
+    }
+
+    private static final class TasBlock {
+        final BlockState state;
+        final int ticksUntilFall;
+
+        TasBlock(BlockState state, int ticksUntilFall) {
+            this.state = state;
+            this.ticksUntilFall = ticksUntilFall;
+        }
+    }
+    //?}
 
     private void applyResume(StartResumeState resume) {
         this.setOnGround(resume.onGround);
@@ -727,6 +896,15 @@ public class SimulatorEntity extends Player {
         c.bpkMoveInput = this.bpkMoveInput;
         c.bpkMovedX = this.bpkMovedX;
         c.bpkMovedZ = this.bpkMovedZ;
+        //? if >=26.1 {
+        c.tasBlocks = new LinkedHashMap<BlockPos, TasBlock>();
+        for (Map.Entry<BlockPos, TasBlock> entry : tasBlocks.entrySet()) {
+            c.tasBlocks.put(entry.getKey(), new TasBlock(entry.getValue().state, entry.getValue().ticksUntilFall));
+        }
+        c.inventory = new ItemStack[this.getInventory().getContainerSize()];
+        for (int i = 0; i < c.inventory.length; i++) c.inventory[i] = this.getInventory().getItem(i).copy();
+        c.selectedSlot = this.getInventory().getSelectedSlot();
+        //?}
         return c;
     }
 
@@ -755,6 +933,19 @@ public class SimulatorEntity extends Player {
         this.bpkMoveInput = c.bpkMoveInput == null ? Vec3.ZERO : c.bpkMoveInput;
         this.bpkMovedX = c.bpkMovedX;
         this.bpkMovedZ = c.bpkMovedZ;
+        //? if >=26.1 {
+        tasBlocks.clear();
+        if (c.tasBlocks != null) {
+            for (Map.Entry<BlockPos, TasBlock> entry : c.tasBlocks.entrySet()) {
+                tasBlocks.put(entry.getKey(), new TasBlock(entry.getValue().state, entry.getValue().ticksUntilFall));
+            }
+        }
+        if (c.inventory != null) {
+            int count = Math.min(c.inventory.length, this.getInventory().getContainerSize());
+            for (int i = 0; i < count; i++) this.getInventory().setItem(i, c.inventory[i].copy());
+        }
+        this.getInventory().setSelectedSlot(c.selectedSlot);
+        //?}
     }
 
     private void settleFluidState() {
@@ -826,5 +1017,10 @@ public class SimulatorEntity extends Player {
         Vec3 bpkMoveInput;
         float bpkMovedX;
         float bpkMovedZ;
+        //? if >=26.1 {
+        Map<BlockPos, TasBlock> tasBlocks;
+        ItemStack[] inventory;
+        int selectedSlot;
+        //?}
     }
 }

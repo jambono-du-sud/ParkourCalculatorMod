@@ -39,7 +39,10 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 *///?}
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public final class FabricSimulator extends LazyEntitySimulator<SimulatorEntity> {
 
@@ -74,6 +77,16 @@ public final class FabricSimulator extends LazyEntitySimulator<SimulatorEntity> 
     public void setStartPitch(float pitch) {
         startPitch = pitch;
         if (pair != null) pair.setStartPitch(pitch);
+    }
+
+    @Override
+    public List<BlockPatch> getSimulatedBlockPatches() {
+        //? if >=26.1 {
+        SimulatorEntity e = currentEntityIfCreated();
+        return e == null ? List.of() : e.tasPlacedBlockPatches();
+        //?} else {
+        /*return List.of();
+        *///?}
     }
 
     @Override
@@ -181,7 +194,15 @@ public final class FabricSimulator extends LazyEntitySimulator<SimulatorEntity> 
 
     @Override protected void resetEntity(SimulatorEntity e, StartResumeState resume) {
         Player player = Minecraft.getInstance().player;
-        if (player != null) copyBaseAttributes(e.getAttributes(), player.getAttributes());
+        if (player != null) {
+            copyBaseAttributes(e.getAttributes(), player.getAttributes());
+            //? if >=26.1 {
+            e.getInventory().replaceWith(player.getInventory());
+            e.getInventory().setSelectedSlot(player.getInventory().getSelectedSlot());
+            e.getAbilities().instabuild = player.getAbilities().instabuild;
+            e.getAbilities().mayBuild = player.getAbilities().mayBuild;
+            //?}
+        }
         ensurePair(e);
         if (pair != null) {
             pair.resetForFullRun(e, resume);
@@ -220,6 +241,11 @@ public final class FabricSimulator extends LazyEntitySimulator<SimulatorEntity> 
 
     @Override protected void setInput(SimulatorEntity e, InputRow row) {
         lastRow = row;
+        //? if >=26.1 {
+        if (row.getHotbarSlot() > 0 && row.getHotbarSlot() <= 9) {
+            e.getInventory().setSelectedSlot(row.getHotbarSlot() - 1);
+        }
+        //?}
         e.input.setData(row);
     }
 
@@ -258,8 +284,18 @@ public final class FabricSimulator extends LazyEntitySimulator<SimulatorEntity> 
 
     @Override
     protected Runnable placeBlockPatches(SimulatorEntity e, List<BlockPatch> patches) {
-        if (!(e.level() instanceof ServerLevel)) return null;
-        return BlockOverridePlacer.place(e.level(), patches);
+        Map<Long, BlockPatch> combined = new LinkedHashMap<Long, BlockPatch>();
+        if (patches != null) {
+            for (BlockPatch block : patches) {
+                combined.put(BlockPatch.posKey(block.x, block.y, block.z), block);
+            }
+        }
+        //? if >=26.1 {
+        for (BlockPatch block : e.tasBlockPatches()) {
+            combined.put(BlockPatch.posKey(block.x, block.y, block.z), block);
+        }
+        //?}
+        return BlockOverridePlacer.place(e.level(), new ArrayList<BlockPatch>(combined.values()));
     }
 
     @Override
@@ -267,16 +303,28 @@ public final class FabricSimulator extends LazyEntitySimulator<SimulatorEntity> 
         ensurePair(e);
         if (pair == null) {
             preloadChunksAround(e);
+            //? if >=26.1 {
+            e.advanceTasFallingBlocks();
+            //?}
             e.beginSubtickCapture();
             e.tick();
+            //? if >=26.1 {
+            e.applyTasBlockActions(lastRow);
+            //?}
             return;
         }
         pair.beginTick(e, lastRow);
         boolean ticked = false;
         try {
             preloadChunksAround(e);
+            //? if >=26.1 {
+            e.advanceTasFallingBlocks();
+            //?}
             e.beginSubtickCapture();
             e.tick();
+            //? if >=26.1 {
+            e.applyTasBlockActions(lastRow);
+            //?}
             ticked = true;
         } finally {
             if (ticked) {

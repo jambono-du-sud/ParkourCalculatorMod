@@ -1,0 +1,76 @@
+name: Build and release TAS block simulation
+
+on:
+  push:
+    branches:
+      - baseline/minecraft-26.3
+    paths:
+      - "core/**"
+      - "loader-fabric/src/client/**"
+      - "loader-fabric/versions/26.3/**"
+      - "loader-fabric/build.gradle"
+      - "gradle.properties"
+      - "settings.gradle"
+      - ".github/workflows/tas-simulation-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tas-simulation-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          validate-wrappers: true
+
+      - name: Build core and Fabric for Minecraft 26.3
+        env:
+          VERSION: "1.19.2-tas-simulation"
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :core:build :loader-fabric:26.3:build \
+            -x :core:test -x tableStyleCheck \
+            -PreleaseVersion="$VERSION" \
+            -Dorg.gradle.java.home="$JAVA_HOME"
+
+      - name: Collect release JAR
+        env:
+          VERSION: "1.19.2-tas-simulation"
+        run: |
+          mkdir -p release-jars
+          JAR="loader-fabric/versions/26.3/build/libs/pkc-fabric-26.3-${VERSION}.jar"
+          test -s "$JAR"
+          cp "$JAR" release-jars/
+          ls -lh release-jars
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: "v1.19.2-tas-simulation"
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --yes
+          fi
+          gh release create "$TAG" release-jars/*.jar \
+            --target "$GITHUB_SHA" \
+            --title "Parkour Calculator 1.19.2-tas-simulation — Minecraft 26.3" \
+            --notes "Préversion Fabric pour Minecraft 26.3. Inclut l'auto-visée X, la simulation d'inventaire/hotbar, le placement et la casse de blocs, la chute des blocs gravitaires et leur surbrillance TAS." \
+            --prerelease

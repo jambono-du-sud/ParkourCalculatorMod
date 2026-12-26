@@ -284,7 +284,12 @@ public final class InputOverlay {
         }
     };
 
+    private IntConsumer aimSelectedTick;
     private Supplier<Float> footerHeightProvider = () -> 0f;
+
+    public void setAimSelectedTick(IntConsumer action) {
+        this.aimSelectedTick = action;
+    }
 
     public void setFooterHeightProvider(Supplier<Float> provider) {
         this.footerHeightProvider = provider;
@@ -2628,6 +2633,10 @@ public final class InputOverlay {
     private void handleKeyboardShortcuts() {
         if (ImGui.getIO().getWantTextInput() || !shortcutsEnabled.getAsBoolean()) {
             return;
+        }
+        if (ImGui.isKeyPressed(ImGui.getKeyIndex(ImGuiKey.X)) && aimSelectedTick != null) {
+            int row = selection.singleSelectedRow();
+            if (row >= 0) aimSelectedTick.accept(row);
         }
         if (ImGui.isKeyPressed(ImGui.getKeyIndex(ImGuiKey.Delete)) && !selection.isEmpty()) {
             deleteSelectedRows();

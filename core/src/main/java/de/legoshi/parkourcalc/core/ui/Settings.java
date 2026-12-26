@@ -93,6 +93,7 @@ public final class Settings {
     private static final boolean DEFAULT_SENSE_FINDER_COUNT_VIEW = false;
     private static final boolean DEFAULT_VIEW_RECORDER = false;
     private static final boolean DEFAULT_VIEW_BLOCK_OVERRIDES = false;
+    private static final boolean DEFAULT_HIGHLIGHT_TAS_PLACED_BLOCKS = false;
     private static final boolean DEFAULT_BLOCK_OVERRIDE_OUTLINES_DURING_REPLAY = false;
     private static final boolean DEFAULT_VIEW_KEYSTROKES = false;
     private static final int DEFAULT_TURN_PROFILE_ATTEMPTS = 20_000;
@@ -259,6 +260,7 @@ public final class Settings {
     public boolean onejumpStopTurnOnFail = false;
     public boolean viewRecorder = DEFAULT_VIEW_RECORDER;
     public boolean viewBlockOverrides = DEFAULT_VIEW_BLOCK_OVERRIDES;
+    public boolean highlightTasPlacedBlocks = DEFAULT_HIGHLIGHT_TAS_PLACED_BLOCKS;
     public boolean blockOverrideOutlinesDuringReplay = DEFAULT_BLOCK_OVERRIDE_OUTLINES_DURING_REPLAY;
     public boolean viewKeystrokes = DEFAULT_VIEW_KEYSTROKES;
     public boolean viewMouseStrokes = DEFAULT_VIEW_KEYSTROKES;
@@ -402,6 +404,7 @@ public final class Settings {
         onejumpStopTurnOnFail = false;
         viewRecorder = DEFAULT_VIEW_RECORDER;
         viewBlockOverrides = DEFAULT_VIEW_BLOCK_OVERRIDES;
+        highlightTasPlacedBlocks = DEFAULT_HIGHLIGHT_TAS_PLACED_BLOCKS;
         blockOverrideOutlinesDuringReplay = DEFAULT_BLOCK_OVERRIDE_OUTLINES_DURING_REPLAY;
         viewKeystrokes = DEFAULT_VIEW_KEYSTROKES;
         viewMouseStrokes = DEFAULT_VIEW_KEYSTROKES;

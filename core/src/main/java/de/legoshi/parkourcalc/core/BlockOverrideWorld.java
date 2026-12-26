@@ -39,6 +39,7 @@ public final class BlockOverrideWorld {
     private boolean replayStepped;
     private final Map<Long, String> replayProblems = new LinkedHashMap<Long, String>();
     private Map<BlockOverride, String> simProblems = Collections.emptyMap();
+    private List<BlockPatch> tasPlacedBlocks = Collections.emptyList();
     private int[] preview;
     private int previewArgb;
     private BlockOverride selected;
@@ -110,6 +111,24 @@ public final class BlockOverrideWorld {
 
     public void setSimProblems(Map<BlockOverride, String> problems) {
         simProblems = problems == null ? Collections.<BlockOverride, String>emptyMap() : problems;
+    }
+
+    public void setTasPlacedBlocks(List<BlockPatch> blocks) {
+        if (blocks == null || blocks.isEmpty()) {
+            tasPlacedBlocks = Collections.emptyList();
+            return;
+        }
+        List<BlockPatch> copy = new ArrayList<BlockPatch>(blocks.size());
+        for (BlockPatch block : blocks) {
+            if (block == null || block.block == null || BlockOverride.Spec.parse(block.block).isAir()) continue;
+            copy.add(block);
+        }
+        tasPlacedBlocks = copy.isEmpty() ? Collections.<BlockPatch>emptyList()
+                : Collections.unmodifiableList(copy);
+    }
+
+    public List<BlockPatch> tasPlacedBlocks() {
+        return tasPlacedBlocks;
     }
 
     public void setPreview(int[] pos, int argb) {

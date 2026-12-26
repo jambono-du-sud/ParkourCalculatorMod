@@ -259,6 +259,11 @@ public abstract class LazyEntitySimulator<E> implements Simulator {
     protected void onInvalidate() {
     }
 
+    /** Returns the current entity without creating it; used for optional loader-owned state exports. */
+    protected final E currentEntityIfCreated() {
+        return entity;
+    }
+
     private E ensureEntity() {
         if (entity != null && isEntityStale(entity)) {
             pendingStart = getStart(entity);

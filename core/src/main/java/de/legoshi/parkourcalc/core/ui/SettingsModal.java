@@ -32,6 +32,7 @@ public final class SettingsModal {
     private static final String TT_HIT_DISTANCE_SELECTED = "Limits the hit distance line to the currently selected ticks. Selected-tick lines re-cast every frame, so they also track world edits instantly.";
     private static final String TT_HIT_DISTANCE_GAME_REACH = "Uses the current game mode's block reach for the hit distance line (5.0 in creative) instead of the survival reach of 4.5.";
     private static final String TT_HITBOX = "Draws the player's hitbox at the currently selected tick.";
+    private static final String TT_TAS_BLOCKS = "Highlights blocks created by the TAS simulation, including blocks placed during the route. Falling blocks are shown at their simulated resting position.";
     private static final String TT_BLOCK_OUTLINES_REPLAY = "Keeps the Block Overrides outlines in the world while a replay runs. Off by default so the recording shows only the blocks.";
     private static final String TT_FULL_HITBOX = "Draws hitboxes for every tick in the TAS, not just the active one. Heavy on long TASes.";
     private static final String TT_SUBTICK = "Renders the interpolated path between adjacent ticks, exposing collision moments inside a tick.";
@@ -515,6 +516,7 @@ public final class SettingsModal {
             checkboxRow("Hit distance for selected ticks only", "##hit_distance_selected", settings.hitDistanceSelectedOnly, TT_HIT_DISTANCE_SELECTED, v -> settings.hitDistanceSelectedOnly = v);
             checkboxRow("Hit distance uses game mode reach", "##hit_distance_game_reach", settings.hitDistanceGameReach, TT_HIT_DISTANCE_GAME_REACH, v -> settings.hitDistanceGameReach = v);
             checkboxRow("Show hitbox", "##show_hitbox", settings.showHitbox, TT_HITBOX, v -> settings.showHitbox = v);
+            checkboxRow("Highlight TAS-placed blocks", "##highlight_tas_blocks", settings.highlightTasPlacedBlocks, TT_TAS_BLOCKS, v -> settings.highlightTasPlacedBlocks = v);
             checkboxRow("Show full hitbox", "##show_full_hitbox", settings.showFullHitbox, TT_FULL_HITBOX, v -> settings.showFullHitbox = v);
             checkboxRow("Subtick visualization", "##show_subtick", settings.showSubtick, TT_SUBTICK, v -> settings.showSubtick = v);
             ThemeManager.endStandardFormTable();

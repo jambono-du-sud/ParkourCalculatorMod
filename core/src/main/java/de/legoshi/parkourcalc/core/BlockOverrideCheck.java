@@ -164,6 +164,59 @@ public final class BlockOverrideCheck {
         return out.isEmpty() ? Collections.<BlockOverride, String>emptyMap() : out;
     }
 
+    /** Absolute facing needed for a simulated tick to look at the block already hit by its current ray. */
+    public static final class Aim {
+        public final float yaw;
+        public final float pitch;
+        public final int x;
+        public final int y;
+        public final int z;
+
+        private Aim(float yaw, float pitch, BlockHit hit) {
+            this.yaw = yaw;
+            this.pitch = pitch;
+            this.x = hit.x;
+            this.y = hit.y;
+            this.z = hit.z;
+        }
+    }
+
+    /** Finds the block currently hit by this tick's simulated facing and aims at its exact intersection. */
+    public static Aim aimAtReachableBlock(InputData inputData, BoxController boxes, Reach reach, int row) {
+        if (inputData == null || boxes == null || reach == null || row < 0 || row + 1 >= boxes.size()) return null;
+        TickState state = boxes.getState(row);
+        Vec3dCore feet = boxes.getPosition(row);
+        if (state == null || feet == null) return null;
+        Vec3dCore eye = new Vec3dCore(feet.x, feet.y + reach.eyeHeight(state.sneaking), feet.z);
+        Map<String, List<AABB>> shapes = new HashMap<String, List<AABB>>();
+        BlockHit hit = CollisionRayTrace.trace(worldAt(inputData.getBlockOverrides(), row, reach, shapes), eye,
+                reach.look(boxes.getYaw(row + 1), boxes.getPitch(row + 1)), reach.blockReach());
+        if (hit == null) return null;
+
+        double dx = hit.hitVec.x - eye.x;
+        double dy = hit.hitVec.y - eye.y;
+        double dz = hit.hitVec.z - eye.z;
+        float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        float pitch = (float) Math.toDegrees(Math.atan2(-dy, Math.sqrt(dx * dx + dz * dz)));
+        if (pitch < -90.0f) pitch = -90.0f;
+        if (pitch > 90.0f) pitch = 90.0f;
+        return new Aim(yaw, pitch, hit);
+    }
+
+    /** Re-casts after resimulation and confirms that the locked facing still hits the same block. */
+    public static boolean confirmsAim(InputData inputData, BoxController boxes, Reach reach, int row, Aim expected) {
+        if (expected == null || inputData == null || boxes == null || reach == null
+                || row < 0 || row + 1 >= boxes.size()) return false;
+        TickState state = boxes.getState(row);
+        Vec3dCore feet = boxes.getPosition(row);
+        if (state == null || feet == null) return false;
+        Vec3dCore eye = new Vec3dCore(feet.x, feet.y + reach.eyeHeight(state.sneaking), feet.z);
+        Map<String, List<AABB>> shapes = new HashMap<String, List<AABB>>();
+        BlockHit hit = CollisionRayTrace.trace(worldAt(inputData.getBlockOverrides(), row, reach, shapes), eye,
+                reach.look(boxes.getYaw(row + 1), boxes.getPitch(row + 1)), reach.blockReach());
+        return hit != null && hit.x == expected.x && hit.y == expected.y && hit.z == expected.z;
+    }
+
     private static String problem(BlockOverride b, String reason) {
         return "Not placed at tick " + b.startTick + ": " + reason;
     }

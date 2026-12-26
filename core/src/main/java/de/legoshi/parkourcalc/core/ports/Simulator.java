@@ -27,6 +27,11 @@ public interface Simulator {
     default void setBlockPatches(List<BlockPatch> patches) {
     }
 
+    /** TAS-created block states currently carried by the simulation. */
+    default List<BlockPatch> getSimulatedBlockPatches() {
+        return Collections.emptyList();
+    }
+
     Vec3dCore getCurrentPosition();
 
     boolean isCurrentOnGround();
