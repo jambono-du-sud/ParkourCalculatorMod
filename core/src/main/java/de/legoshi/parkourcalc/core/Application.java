@@ -739,6 +739,7 @@ public final class Application {
             if (progressiveInSlices && !finishing) runner.stepProgressiveFor(ROUTE_SLICE_NANOS);
             else runner.stepProgressive(PROGRESSIVE_SIM_CHUNK);
             blockOverrideWorld.setTasPlacedBlocks(simulator.getSimulatedBlockPatches());
+            return null;
         });
         long now = System.nanoTime();
         if (!progressiveInSlices || !runner.isProgressiveActive() || now - slicesShownAt > ROUTE_SLICES_SHOWN_NANOS) {
