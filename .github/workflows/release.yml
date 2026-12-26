@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   build:
+    if: github.repository == 'Runetaill/ParkourCalculatorMod'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -91,6 +92,7 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
 
   publish:
+    if: github.repository == 'Runetaill/ParkourCalculatorMod'
     needs: build
     runs-on: ubuntu-24.04
     strategy:

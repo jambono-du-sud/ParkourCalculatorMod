@@ -12,6 +12,7 @@ on:
       - "gradle.properties"
       - "settings.gradle"
       - ".github/workflows/tas-simulation-release.yml"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 permissions:
@@ -66,11 +67,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: "v1.19.2-tas-simulation"
         run: |
+          git fetch origin refs/heads/baseline/minecraft-26.3
+          TARGET_SHA="$(git rev-parse FETCH_HEAD)"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release delete "$TAG" --yes
           fi
           gh release create "$TAG" release-jars/*.jar \
-            --target "$GITHUB_SHA" \
+            --target "$TARGET_SHA" \
             --title "Parkour Calculator 1.19.2-tas-simulation — Minecraft 26.3" \
             --notes "Préversion Fabric pour Minecraft 26.3. Inclut l'auto-visée X, la simulation d'inventaire/hotbar, le placement et la casse de blocs, la chute des blocs gravitaires et leur surbrillance TAS." \
             --prerelease
