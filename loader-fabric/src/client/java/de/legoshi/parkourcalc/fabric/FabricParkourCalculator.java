@@ -43,6 +43,9 @@ import net.minecraft.SharedConstants;
 //import net.minecraft.Util;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.server.level.ServerLevel;
+import de.legoshi.parkourcalc.fabric.sim.paired.WorldJournal;
 //? if >=26.1 {
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 //?} else {
@@ -84,6 +87,7 @@ public class FabricParkourCalculator implements ClientModInitializer {
     private static KeyMapping rerunSimulationKeyBinding;
     private static KeyMapping togglePathKeyBinding;
     private static KeyMapping copyTeleportKeyBinding;
+    private static KeyMapping rollbackPlaybackKeyBinding;
     private static KeyMapping captureMomentumBlockKeyBinding;
     private static KeyMapping captureCollisionBlockKeyBinding;
     private static KeyMapping captureLandBlockKeyBinding;
@@ -184,7 +188,8 @@ public class FabricParkourCalculator implements ClientModInitializer {
         solverGoalFromLookKeyBinding = register("key.parkourcalculator.set_solver_goal_from_look", InputConstants.KEY_Z, category);
         rerunSimulationKeyBinding = register("key.parkourcalculator.rerun_simulation", InputConstants.KEY_J, category);
         togglePathKeyBinding = register("key.parkourcalculator.toggle_path", InputConstants.KEY_Y, category);
-        copyTeleportKeyBinding = register("key.parkourcalculator.copy_teleport", InputConstants.KEY_K, category);
+        copyTeleportKeyBinding = register("key.parkourcalculator.copy_teleport", InputConstants.KEY_F6, category);
+        rollbackPlaybackKeyBinding = register("key.parkourcalculator.rollback_playback", InputConstants.KEY_K, category);
         selectTickKeyBinding = register("key.parkourcalculator.select_tick", InputConstants.UNKNOWN.getValue(), category);
         placeBlockKeyBinding = register("key.parkourcalculator.place_block", InputConstants.UNKNOWN.getValue(), category);
         routeSearchKeyBinding = register("key.parkourcalculator.route_search", InputConstants.KEY_R, category);
@@ -203,7 +208,7 @@ public class FabricParkourCalculator implements ClientModInitializer {
         if (blockCaptureEnabled) {
             captureMomentumBlockKeyBinding = register("key.parkourcalculator.capture_momentum_block", InputConstants.KEY_M, category);
             captureCollisionBlockKeyBinding = register("key.parkourcalculator.capture_collision_block", InputConstants.KEY_N, category);
-            captureLandBlockKeyBinding = register("key.parkourcalculator.capture_land_block", InputConstants.KEY_K, category);
+            captureLandBlockKeyBinding = register("key.parkourcalculator.capture_land_block", InputConstants.KEY_F7, category);
             clearBlocksKeyBinding = register("key.parkourcalculator.clear_blocks", InputConstants.KEY_DELETE, category);
         } else {
             routeStartKeyBinding = register("key.parkourcalculator.route_start_tick", InputConstants.KEY_N, category);
@@ -270,6 +275,50 @@ public class FabricParkourCalculator implements ClientModInitializer {
     }
 
     private static boolean wasPlaybackRunning = false;
+    private static WorldJournal playbackWorldJournal;
+    private static ServerLevel playbackJournalLevel;
+    private static int playbackJournalWindow;
+
+    private static void beginPlaybackWorldJournal() {
+        if (!playbackBridge.isSingleplayer()) return;
+        Minecraft mc = Minecraft.getInstance();
+        IntegratedServer server = mc.getSingleplayerServer();
+        if (server == null || mc.level == null) return;
+        ServerLevel level = server.getLevel(mc.level.dimension());
+        if (level == null) return;
+        if (playbackWorldJournal == null || playbackJournalLevel != level) {
+            if (playbackWorldJournal != null) playbackWorldJournal.endWindow();
+            playbackWorldJournal = new WorldJournal(level);
+            playbackJournalLevel = level;
+            playbackJournalWindow = 0;
+        }
+        playbackWorldJournal.beginWindow(playbackJournalWindow++, true);
+    }
+
+    private static void endPlaybackWorldJournal() {
+        if (playbackWorldJournal != null) playbackWorldJournal.endWindow();
+    }
+
+    private static void rollbackPlaybackWorld() {
+        if (application.isPlaybackRunning()) {
+            application.pushHudMessage("Stop playback before rolling back its world changes");
+            return;
+        }
+        WorldJournal journal = playbackWorldJournal;
+        if (journal == null || journal.size() == 0) {
+            application.pushHudMessage("No recorded playback world changes to roll back");
+            playbackWorldJournal = null;
+            playbackJournalLevel = null;
+            playbackJournalWindow = 0;
+            return;
+        }
+        int changes = journal.size();
+        journal.shutdown();
+        playbackWorldJournal = null;
+        playbackJournalLevel = null;
+        playbackJournalWindow = 0;
+        application.pushHudMessage("Rolled back " + changes + " playback block changes");
+    }
     //? if >=26.1
     private static net.minecraft.client.multiplayer.ClientLevel lastClientLevel;
 
@@ -318,6 +367,7 @@ public class FabricParkourCalculator implements ClientModInitializer {
         if (p == null) {
             if (wasPlaybackRunning) {
                 application.getPlayback().stop();
+                endPlaybackWorldJournal();
                 playbackBridge.resetInputOverride();
                 playbackBridge.endGhostPlayback();
                 ReplayLockstep.disengage();
@@ -328,9 +378,11 @@ public class FabricParkourCalculator implements ClientModInitializer {
         }
         boolean isRunning = application.isPlaybackRunning();
         if (isRunning && !wasPlaybackRunning) {
+            beginPlaybackWorldJournal();
             playbackBridge.installPlaybackInput(p);
             maybeEngageLockstep();
         } else if (!isRunning && wasPlaybackRunning) {
+            endPlaybackWorldJournal();
             playbackBridge.restorePlaybackInput(p);
             playbackBridge.endGhostPlayback();
             ReplayLockstep.disengage();
@@ -349,6 +401,10 @@ public class FabricParkourCalculator implements ClientModInitializer {
     }
 
     public static void onWorldChange() {
+        endPlaybackWorldJournal();
+        playbackWorldJournal = null;
+        playbackJournalLevel = null;
+        playbackJournalWindow = 0;
         ReplayLockstep.disengage();
         de.legoshi.parkourcalc.fabric.sim.paired.RestartSettle.clear();
         application.onWorldChange();
@@ -589,6 +645,10 @@ public class FabricParkourCalculator implements ClientModInitializer {
         while (copyTeleportKeyBinding.consumeClick()) {
             copyTeleportPressed = true;
         }
+        boolean rollbackPlaybackPressed = false;
+        while (rollbackPlaybackKeyBinding.consumeClick()) {
+            rollbackPlaybackPressed = true;
+        }
         boolean placeBlockPressed = false;
         while (placeBlockKeyBinding.consumeClick()) {
             placeBlockPressed = true;
@@ -665,6 +725,9 @@ public class FabricParkourCalculator implements ClientModInitializer {
         }
         if (togglePathPressed && chordFree) {
             application.toggleShowPath();
+        }
+        if (rollbackPlaybackPressed && chordFree) {
+            rollbackPlaybackWorld();
         }
         if (copyTeleportPressed && chordFree) {
             application.copyTeleportCommand();
@@ -786,6 +849,10 @@ public class FabricParkourCalculator implements ClientModInitializer {
         }
         if (isKeyBound(togglePathKeyBinding, key)) {
             application.toggleShowPath();
+            return true;
+        }
+        if (isKeyBound(rollbackPlaybackKeyBinding, key)) {
+            rollbackPlaybackWorld();
             return true;
         }
         if (isKeyBound(copyTeleportKeyBinding, key)) {
